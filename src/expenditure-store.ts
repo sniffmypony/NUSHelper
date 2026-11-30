@@ -518,6 +518,9 @@ export class ExpenditureStore {
     ownerId: string,
     now: Date,
   ): Promise<{ totalCents: number } | null> {
+    // A Date inside sql`` must be encoded as the column's type; on its own
+    // it is sent as JavaScript's date text, which Postgres refuses.
+    const encodedNow = sql.param(now, expenditureDays.loggedAt);
     return db.transaction(async (tx) => {
       await tx
         .insert(expenditureDays)
@@ -527,7 +530,7 @@ export class ExpenditureStore {
         .update(expenditureDays)
         .set({
           status: "logged",
-          loggedAt: sql`coalesce(${expenditureDays.loggedAt}, ${now})`,
+          loggedAt: sql`coalesce(${expenditureDays.loggedAt}, ${encodedNow})`,
           updatedAt: now,
         })
         .where(eq(expenditureDays.spendDate, spendDate))

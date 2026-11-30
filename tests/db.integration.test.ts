@@ -51,4 +51,35 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     // Six 0.4 s queries on one connection would take 2.4 s.
     expect(Date.now() - started).toBeLessThan(1500);
   });
+
+  // "That's all" on the 11:30pm expenditure message (#43 sent a raw Date in
+  // sql``, which Postgres refused, so the button always failed).
+  it("finishes a day with That's all", async () => {
+    const { db, sql } = await connect();
+    const { expenditureStore } = await import("../src/expenditure-store.js");
+    const date = "2001-01-02";
+    await db.execute(
+      sql`delete from expenditure_days where spend_date = ${date}`,
+    );
+    const first = new Date("2001-01-02T15:30:00Z");
+    expect(await expenditureStore.finishDay(date, "1", first)).toEqual({
+      totalCents: 0,
+    });
+    // Again later: still logged, and the first time is kept.
+    await expenditureStore.finishDay(
+      date,
+      "1",
+      new Date("2001-01-02T16:00:00Z"),
+    );
+    const [row] = Array.from(
+      await db.execute(
+        sql`select status, logged_at from expenditure_days where spend_date = ${date}`,
+      ),
+    ) as Array<{ status: string; logged_at: string | Date }>;
+    expect(row.status).toBe("logged");
+    expect(new Date(row.logged_at).toISOString()).toBe(first.toISOString());
+    await db.execute(
+      sql`delete from expenditure_days where spend_date = ${date}`,
+    );
+  });
 });
