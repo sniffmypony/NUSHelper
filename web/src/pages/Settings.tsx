@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { ApplePayCard } from "../components/ApplePayCard";
 import { BankEmailCard } from "../components/BankEmailCard";
+import { CanvasRenewalCard } from "../components/CanvasRenewalCard";
 import { TelegramCard } from "../components/TelegramCard";
 import { ICON } from "../components/icons";
 import { useConfirm } from "../components/dialog";
@@ -1088,6 +1089,7 @@ export function SettingsPage({
                 url
               />
             </Card>
+            <CanvasRenewalCard fresh={me.fresh} />
           </Group>
 
           <Group id="payments" label="Payments">

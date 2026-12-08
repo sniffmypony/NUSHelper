@@ -690,6 +690,77 @@ describe("one query at a time on the single database connection", () => {
 });
 
 describe("settings for a new copy", () => {
+  it("requires a fresh owner session and CSRF protection to run or disable renewal", async () => {
+    const { deps, call, cookieFor, store } = setup();
+    deps.canvasRenewal = {
+      status: vi.fn(async () => ({
+        status: "ready" as const,
+        message: "Scheduled",
+      })),
+      check: vi.fn(async () => ({
+        status: "renewed" as const,
+        message: "Saved encrypted",
+      })),
+    };
+    expect(
+      (
+        await call({
+          method: "POST",
+          route: "canvas/renewal",
+          body: { action: "check" },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call({
+          method: "POST",
+          route: "canvas/renewal",
+          cookie: cookieFor(NOW - 601),
+          body: { action: "check" },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call({
+          method: "POST",
+          route: "canvas/renewal",
+          cookie: cookieFor(),
+          csrfHeader: undefined,
+          body: { action: "check" },
+        })
+      ).status,
+    ).toBe(403);
+    expect(deps.canvasRenewal!.check).not.toHaveBeenCalled();
+    expect(
+      (
+        await call({
+          method: "GET",
+          route: "canvas/renewal",
+          cookie: cookieFor(),
+        })
+      ).body,
+    ).toMatchObject({ status: "ready" });
+    expect(
+      (
+        await call({
+          method: "POST",
+          route: "canvas/renewal",
+          cookie: cookieFor(),
+          body: { action: "check" },
+        })
+      ).body,
+    ).toMatchObject({ status: "renewed" });
+    expect(deps.canvasRenewal!.check).toHaveBeenCalledOnce();
+    await call({
+      method: "POST",
+      route: "canvas/renewal",
+      cookie: cookieFor(),
+      body: { action: "disable" },
+    });
+    expect(store.valueRows.get("CANVAS_TOKEN_AUTO_RENEW")?.value).toBe("false");
+  });
   const key = (fields: Record<string, unknown>) =>
     Buffer.from(JSON.stringify(fields)).toString("base64");
 

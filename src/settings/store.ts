@@ -1,6 +1,10 @@
 import { desc, eq, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { botSecrets, botSettings, settingsAudit } from "../db/schema.js";
+import {
+  canvasSettingsLock,
+  isCanvasCredentialSetting,
+} from "./canvas-lock.js";
 
 export interface StoredValue {
   value: string;
@@ -56,31 +60,43 @@ export const settingsStore: SettingsStore = {
   },
 
   async setValue(key, value) {
-    await db
-      .insert(botSettings)
-      .values({ key, value })
-      .onConflictDoUpdate({
-        target: botSettings.key,
-        set: { value, updatedAt: sql`now()` },
-      });
+    await db.transaction(async (tx) => {
+      if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      await tx
+        .insert(botSettings)
+        .values({ key, value })
+        .onConflictDoUpdate({
+          target: botSettings.key,
+          set: { value, updatedAt: sql`now()` },
+        });
+    });
   },
 
   async clearValue(key) {
-    await db.delete(botSettings).where(eq(botSettings.key, key));
+    await db.transaction(async (tx) => {
+      if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      await tx.delete(botSettings).where(eq(botSettings.key, key));
+    });
   },
 
   async setSecret(key, ciphertext, lastFour) {
-    await db
-      .insert(botSecrets)
-      .values({ key, ciphertext, lastFour })
-      .onConflictDoUpdate({
-        target: botSecrets.key,
-        set: { ciphertext, lastFour, updatedAt: sql`now()` },
-      });
+    await db.transaction(async (tx) => {
+      if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      await tx
+        .insert(botSecrets)
+        .values({ key, ciphertext, lastFour })
+        .onConflictDoUpdate({
+          target: botSecrets.key,
+          set: { ciphertext, lastFour, updatedAt: sql`now()` },
+        });
+    });
   },
 
   async clearSecret(key) {
-    await db.delete(botSecrets).where(eq(botSecrets.key, key));
+    await db.transaction(async (tx) => {
+      if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      await tx.delete(botSecrets).where(eq(botSecrets.key, key));
+    });
   },
 
   async addAudit(key, action) {
