@@ -65,6 +65,14 @@ export function looksLikeExpenditureAttempt(text: string): boolean {
   return /^(?:S\$|\$|[-+]?\d)/i.test(trimmed);
 }
 
+// A dated instruction belongs to the assistant even while the nightly
+// numeric-input window is open (e.g. "58.6 for 4 Dec\n58.6 for 5 Dec").
+export function looksLikeDatedSpendingRequest(text: string): boolean {
+  return /\b(?:for|on|from|each|every)\s+(?:today|yesterday|tomorrow|\d)|\b\d{1,2}\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b|\b\d{4}-\d{2}-\d{2}\b/i.test(
+    text,
+  );
+}
+
 export function formatCurrency(cents: number): string {
   const dollars = Math.floor(cents / 100);
   const remainder = Math.abs(cents % 100);

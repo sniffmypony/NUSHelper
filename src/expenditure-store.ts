@@ -1,16 +1,20 @@
 import { and, asc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "./db/client.js";
+import { isValidIsoDate } from "./dates.js";
 import {
   expenditureAdjustments,
   expenditureDays,
   expenditureInputSessions,
   expenditureReports,
+  applePayPayments,
 } from "./db/schema.js";
 import {
   isMonthEnd,
   isSunday,
   monthPeriodFor,
   weekPeriodFor,
+  isDateEditable,
+  formatLongDate,
   type ExpenditureDay,
 } from "./expenditure.js";
 
@@ -36,7 +40,168 @@ export type AppliedInput =
 
 export type ExpenditureReport = typeof expenditureReports.$inferSelect;
 
+export type DatedSpendingInput = {
+  date: string;
+  amountCents: number;
+  mode: "add" | "remove";
+};
+export type DatedSpendingResult = DatedSpendingInput & {
+  kind: "applied" | "duplicate";
+  totalCents: number;
+};
+export class SpendingInputError extends Error {}
+
 export class ExpenditureStore {
+  // An assistant message can affect several dates. Its source namespace
+  // includes the date, so the existing unique index still deduplicates each
+  // write without changing the schema or disturbing chat input sessions.
+  async applyDatedInputs(
+    ownerId: string,
+    chatId: string,
+    sourceMessageId: number,
+    inputs: DatedSpendingInput[],
+    now: Date,
+  ): Promise<DatedSpendingResult[]> {
+    if (!inputs.length || inputs.length > 31)
+      throw new SpendingInputError("Use 1–31 dates per request.");
+    const dates = new Set<string>();
+    for (const input of inputs) {
+      if (!isValidIsoDate(input.date) || !isDateEditable(input.date, now))
+        throw new SpendingInputError(
+          "Every date must be real, within the last 365 days, and not in the future.",
+        );
+      if (dates.has(input.date))
+        throw new SpendingInputError(
+          "Combine amounts for the same date into one entry.",
+        );
+      if (
+        !Number.isSafeInteger(input.amountCents) ||
+        input.amountCents < 0 ||
+        input.amountCents > 2147483647 ||
+        !["add", "remove"].includes(input.mode)
+      )
+        throw new SpendingInputError("Invalid spending amount or mode.");
+      dates.add(input.date);
+    }
+    return db.transaction(async (tx) => {
+      const results: DatedSpendingResult[] = [];
+      // Lock dates in the same order for concurrent batches.
+      for (const input of [...inputs].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      )) {
+        const sourceChat = `assistant:${chatId}:${input.date}`;
+        await tx
+          .insert(expenditureDays)
+          .values({ spendDate: input.date })
+          .onConflictDoNothing();
+        const [day] = await tx
+          .select()
+          .from(expenditureDays)
+          .where(eq(expenditureDays.spendDate, input.date))
+          .for("update");
+        // Recognise an entry saved by the old one-write-per-message path too.
+        const [existing] = await tx
+          .select()
+          .from(expenditureAdjustments)
+          .where(
+            and(
+              eq(expenditureAdjustments.ownerId, ownerId),
+              inArray(expenditureAdjustments.chatId, [chatId, sourceChat]),
+              eq(expenditureAdjustments.sourceMessageId, sourceMessageId),
+              eq(expenditureAdjustments.spendDate, input.date),
+            ),
+          )
+          .limit(1);
+        if (existing) {
+          if (
+            existing.amountCents !== input.amountCents ||
+            existing.kind !== input.mode
+          )
+            throw new SpendingInputError(
+              "This message already recorded a different adjustment for that date; send a new message to change it.",
+            );
+          results.push({
+            ...input,
+            kind: "duplicate",
+            totalCents: day.totalCents,
+          });
+          continue;
+        }
+        const totalCents =
+          day.totalCents +
+          (input.mode === "remove" ? -input.amountCents : input.amountCents);
+        if (totalCents < 0)
+          throw new SpendingInputError(
+            `Cannot remove more than the recorded total for ${formatLongDate(input.date)}.`,
+          );
+        if (totalCents > 2147483647)
+          throw new SpendingInputError(
+            "The resulting daily total is too large.",
+          );
+        await tx.insert(expenditureAdjustments).values({
+          spendDate: input.date,
+          ownerId,
+          chatId: sourceChat,
+          sourceMessageId,
+          kind: input.mode,
+          amountCents: input.amountCents,
+          createdAt: now,
+        });
+        await tx
+          .update(expenditureDays)
+          .set({ totalCents, status: "logged", loggedAt: now, updatedAt: now })
+          .where(eq(expenditureDays.spendDate, input.date));
+        await tx
+          .update(expenditureReports)
+          .set({
+            revision: sql`${expenditureReports.revision} + 1`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              lte(expenditureReports.periodStart, input.date),
+              gte(expenditureReports.periodEnd, input.date),
+              gt(expenditureReports.sentRevision, 0),
+              eq(expenditureReports.sentRevision, expenditureReports.revision),
+            ),
+          );
+        results.push({ ...input, kind: "applied", totalCents });
+      }
+      return results;
+    });
+  }
+
+  async entriesForDate(ownerId: string, date: string) {
+    return db
+      .select({
+        kind: expenditureAdjustments.kind,
+        amountCents: expenditureAdjustments.amountCents,
+        createdAt: expenditureAdjustments.createdAt,
+        merchant: applePayPayments.merchant,
+        source: applePayPayments.source,
+      })
+      .from(expenditureAdjustments)
+      .leftJoin(
+        applePayPayments,
+        and(
+          eq(expenditureAdjustments.chatId, "applepay"),
+          eq(expenditureAdjustments.sourceMessageId, applePayPayments.id),
+          eq(expenditureAdjustments.kind, "applepay"),
+        ),
+      )
+      .where(
+        and(
+          eq(expenditureAdjustments.ownerId, ownerId),
+          eq(expenditureAdjustments.spendDate, date),
+        ),
+      )
+      .orderBy(
+        asc(expenditureAdjustments.createdAt),
+        asc(expenditureAdjustments.id),
+      )
+      .limit(101);
+  }
+
   async ensureDay(spendDate: string): Promise<void> {
     await db
       .insert(expenditureDays)
@@ -341,7 +506,8 @@ export class ExpenditureStore {
         .select()
         .from(expenditureDays)
         .where(eq(expenditureDays.spendDate, session.spendDate))
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (!day) throw new Error("Expenditure day is missing");
       const nextTotal =
         session.mode === "remove"

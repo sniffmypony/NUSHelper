@@ -56,12 +56,14 @@ import { QUIET } from "./telegram-quiet.js";
 import { emphasizeReplies } from "./message-format.js";
 import { splitTelegramMessage } from "./assistant/format.js";
 import { assistantStore } from "./assistant/store.js";
+import { spendingActions } from "./assistant/spending.js";
 import {
   formatCurrency,
   formatLongDate,
   formatMonthlyReport,
   isDateEditable,
   looksLikeExpenditureAttempt,
+  looksLikeDatedSpendingRequest,
   parseExpenditureAmounts,
   parseExpenditureBreakdownCommand,
   parseMonthlyExpenditureQuery,
@@ -72,6 +74,7 @@ import {
   expenditureConfirmation,
   expenditureKeyboard,
   processCompletedExpenditureDay,
+  processCompletedExpenditureDays,
 } from "./expenditure-service.js";
 
 const ownerIdValue = telegramOwnerId();
@@ -178,6 +181,7 @@ bot.use(async (ctx, next) => {
   // Text that can't be amounts (commands, questions) passes on whether or
   // not a session is open, so it needs no session lookup.
   if (!looksLikeExpenditureAttempt(message.text)) return next();
+  if (looksLikeDatedSpendingRequest(message.text)) return next();
 
   const now = new Date();
   const chatId = String(ctx.chat.id);
@@ -559,9 +563,26 @@ registerAssistantHandlers(bot, {
     // Each reminder or calendar event from one message needs its own source line.
     let reminderLine = 0;
     let calendarLine = 0;
-    // Expenditure adjustments are keyed by source message: one entry per message.
-    let expenditureLogged = false;
+    const spending = spendingActions(
+      { ownerId: ownerIdValue, chatId, messageId },
+      {
+        onApplied: async (results, now) => {
+          for (const result of results)
+            await ctx.reply(
+              expenditureConfirmation(result.date, result.totalCents),
+              { reply_markup: expenditureKeyboard(result.date), ...QUIET },
+            );
+          await processCompletedExpenditureDays(
+            results.map((r) => r.date),
+            sendTo("expenditure"),
+            expenditureStore,
+            now,
+          );
+        },
+      },
+    );
     return {
+      ...spending,
       addTask: async (input) => {
         const result = await actions.addTask(input);
         return {
@@ -639,38 +660,8 @@ registerAssistantHandlers(bot, {
         requestDeletion(ctx, ownerIdValue, kind, id),
       requestCalendarDeletion: (eventId) =>
         requestCalendarEventDeletion(ctx, ownerIdValue, eventId),
-      logExpenditure: async (amountCents, date, mode) => {
-        if (expenditureLogged) {
-          return "Error: only one expenditure entry can be made per message. Combine the amounts into one call.";
-        }
-        const now = new Date();
-        const spendDate = date ?? todayInSingapore(now);
-        if (!isDateEditable(spendDate, now)) {
-          return "Error: that day can't be edited (it is in the future or more than 365 days ago).";
-        }
-        expenditureLogged = true;
-        await expenditureStore.openEditSession(
-          ownerIdValue,
-          chatId,
-          spendDate,
-          mode,
-          now,
-        );
-        try {
-          const confirmation = await applyExpenditure(
-            ctx,
-            messageId,
-            amountCents,
-            now,
-          );
-          return confirmation
-            ? `${confirmation} (sent to the user with Add/Remove buttons)`
-            : "Error: nothing was recorded.";
-        } finally {
-          // Never leave an entry window open: the next number message would land on this date.
-          await expenditureStore.closeSession(ownerIdValue);
-        }
-      },
+      expenditureEntries: (date) =>
+        actions.expenditureEntries(date, ownerIdValue),
       expenditureReport: (period, date) =>
         actions.expenditureReport(period, date),
       expenditureBreakdown: actions.expenditureBreakdown,

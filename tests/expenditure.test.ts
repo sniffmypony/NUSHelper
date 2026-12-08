@@ -5,12 +5,24 @@ import {
   formatWeeklyReport,
   isDateEditable,
   looksLikeExpenditureAttempt,
+  looksLikeDatedSpendingRequest,
   parseExpenditureAmounts,
   parseMonthlyExpenditureQuery,
   shouldSendReportsNow,
 } from "../src/expenditure.js";
 
 describe("which messages need the expenditure session lookup", () => {
+  it("distinguishes dated instructions from ordinary amounts and input mistakes", () => {
+    for (const text of [
+      "58.6 for 4 dec\n58.6 for 5 dec\n58.6 for 6 dec",
+      "58.6 for yesterday",
+      "add 58.6 for each day from 3 to 7 dec",
+      "58.6 on 2026-12-03",
+    ])
+      expect(looksLikeDatedSpendingRequest(text)).toBe(true);
+    for (const text of ["58.6", "5 3.9\n7", "5 apples", "5.999", "-5"])
+      expect(looksLikeDatedSpendingRequest(text)).toBe(false);
+  });
   it("counts every message that parses as amounts", () => {
     // If this ever failed, skipping the lookup would drop real amounts.
     for (const text of [

@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { DateTime } from "luxon";
 import type { BotActions, UndoRef } from "../assistant/bot-tools.js";
 import { describeDeletable } from "../assistant/buttons.js";
+import { spendingActions } from "../assistant/spending.js";
 import * as actions from "../bot-actions.js";
 import { formatCalendarAgendaEvent } from "../calendar/agenda.js";
 import { listCalendarEvents } from "../calendar/handlers.js";
@@ -11,7 +12,9 @@ import { SINGAPORE_TIME_ZONE, todayInSingapore } from "../dates.js";
 import { classesOn } from "../nus/timetable.js";
 import { parseRecurrence } from "../recurrence.js";
 import { addRecurring, listRecurring } from "../recurring.js";
-import type { CalendarActions } from "./calendar-actions.js";
+import { expenditureStore } from "../expenditure-store.js";
+import { processCompletedExpenditureDays } from "../expenditure-service.js";
+import { sendTo } from "../topics.js";
 import type { ChatCard } from "./chat-cards.js";
 
 // The bot's own commands for one website chat message: the same code the
@@ -35,18 +38,26 @@ function eventLabel(line: string): string | null {
   return `${event.title} — ${when}${event.repeat ? `, repeats ${event.repeat}` : ""}`;
 }
 
-export function webBotActions(
-  ownerId: string,
-  calendar: Pick<CalendarActions, "changeSpending">,
-  cards: ChatCard[],
-): BotActions {
+export function webBotActions(ownerId: string, cards: ChatCard[]): BotActions {
   // Website changes use negative source ids so they never collide with a
   // Telegram message id; one id per chat message, a line per reminder.
   const sourceMessageId = -randomInt(1, 2_000_000_000);
   let reminderLine = 0;
-  let expenditureLogged = false;
+  const spending = spendingActions(
+    { ownerId, chatId: "web", messageId: sourceMessageId },
+    {
+      onApplied: (results, now) =>
+        processCompletedExpenditureDays(
+          results.map((r) => r.date),
+          sendTo("expenditure"),
+          expenditureStore,
+          now,
+        ),
+    },
+  );
 
   return {
+    ...spending,
     addTask: async (input) => {
       const result = await actions.addTask(input);
       return {
@@ -140,20 +151,7 @@ export function webBotActions(
       });
       return PENDING;
     },
-    logExpenditure: async (amountCents, date, mode) => {
-      if (expenditureLogged) {
-        return "Error: only one expenditure entry can be made per message. Combine the amounts into one call.";
-      }
-      expenditureLogged = true;
-      const result = await calendar.changeSpending(
-        date ?? todayInSingapore(),
-        amountCents,
-        mode,
-      );
-      return result.ok
-        ? `${mode === "add" ? "Added" : "Removed"}. New total for ${result.message}`
-        : `Error: ${result.message}`;
-    },
+    expenditureEntries: (date) => actions.expenditureEntries(date, ownerId),
     expenditureReport: (period, date) =>
       actions.expenditureReport(period, date),
     expenditureBreakdown: actions.expenditureBreakdown,

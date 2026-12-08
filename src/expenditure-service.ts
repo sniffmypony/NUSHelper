@@ -5,6 +5,7 @@ import {
   formatLongDate,
   formatMonthlyReport,
   formatWeeklyReport,
+  shouldSendReportsNow,
 } from "./expenditure.js";
 import type {
   ExpenditureReport,
@@ -98,6 +99,21 @@ export async function processCompletedExpenditureDay(
 ): Promise<void> {
   await store.queueReportsForDate(spendDate, now);
   await dispatchExpenditureReports(store, send, now);
+}
+
+export async function processCompletedExpenditureDays(
+  dates: string[],
+  send: ExpenditureSender,
+  store: ExpenditureStore,
+  now = new Date(),
+): Promise<void> {
+  let queued = false;
+  for (const date of new Set(dates)) {
+    if (!shouldSendReportsNow(date, now)) continue;
+    await store.queueReportsForDate(date, now);
+    queued = true;
+  }
+  if (queued) await dispatchExpenditureReports(store, send, now);
 }
 
 // The day's Apple Pay payments, when Apple Pay is set up (src/apple-pay).
