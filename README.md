@@ -89,9 +89,11 @@ Telegram can split a bot's private chat into topics. In [@BotFather](https://t.m
 
 ### Expenditure
 
+One assistant message can update several dates: “add 58.6 to each day from 3 to 7 Dec”, or a line per day with different amounts. Date ranges include both endpoints; a batch supports up to 31 distinct dates and is saved atomically. Retries of the same message/date are not counted twice. The assistant can also show saved adjustments and payment names for a day's total; an original manual message containing several numbers retains only its summed adjustment, so the original split cannot be reconstructed. Existing totals are not re-applied when following up.
+
 Payment notifications use separate lines for the amount, recipient, time and status. Monetary amounts are bold, Singapore dollars display as `$`, and dates use `8 Dec 2026`. Counted, skipped, undone and foreign-currency payments use the same layout; spending confirmations and nightly check-ins show labelled totals. Weekly and monthly reports retain their report structure.
 
-Reply to the 11:30pm `expenditure:` prompt with amounts separated by spaces, commas or new lines (`10.95 11 3`). If nothing is logged, the prompt repeats at 1am and S$0.00 is recorded at 7am. A message made only of amounts at any other time is added to today's total, except within 10 minutes of the assistant asking you a question: then a bare number such as `1600` is your answer (a reminder time, a choice) and goes to the assistant. Each entry has **Add amount** / **Remove amount** buttons for 365 days. Weekly reports follow Sunday's entry and monthly reports follow the last day of the month. Only each day's total is stored, not individual purchases.
+Reply to the 11:30pm spending prompt with amounts separated by spaces, commas or new lines (`10.95 11 3`). If nothing is logged, the prompt repeats at 1am and $0.00 is recorded at 7am. A message made only of amounts at any other time is added to today's total, except within 10 minutes of the assistant asking you a question: then a bare number such as `1600` is your answer (a reminder time, a choice) and goes to the assistant. Each entry has **Add amount** / **Remove amount** buttons for 365 days. Weekly reports follow Sunday's entry and monthly reports follow the last day of the month. Reports use daily totals; saved adjustments retain their summed amounts and payment names when available, but not the original split of a manual message into individual purchases.
 
 ### AI assistant
 

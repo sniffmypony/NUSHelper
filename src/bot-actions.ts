@@ -14,6 +14,8 @@ import {
   formatWeeklyReport,
   monthPeriodFor,
   weekPeriodFor,
+  formatCurrency,
+  formatLongDate,
 } from "./expenditure.js";
 import { expenditureStore } from "./expenditure-store.js";
 import type { ParsedReminderCommand } from "./message-lines.js";
@@ -344,6 +346,47 @@ export async function expenditureBreakdown(
   if (problem) return problem;
   const days = await expenditureStore.daysInRange(start, end);
   return formatDailyBreakdown(days, period);
+}
+
+export async function expenditureEntries(
+  date: string,
+  ownerId: string,
+): Promise<string> {
+  if (!isValidIsoDate(date)) return "Error: use a real date.";
+  const rows = await expenditureStore.entriesForDate(ownerId, date);
+  const [day] = await expenditureStore.daysInRange(date, date);
+  const lines = [
+    `Saved spending entries — ${formatLongDate(date)}`,
+    `Day total: ${day ? formatCurrency(day.totalCents) : "no entry"}`,
+    "",
+  ];
+  for (const row of rows.slice(0, 100)) {
+    const when = DateTime.fromJSDate(row.createdAt)
+      .setZone(SINGAPORE_TIME_ZONE)
+      .toFormat("d LLL yyyy, HH:mm");
+    const label = row.merchant
+      ? `${row.source === "email" ? "Bank payment" : "Apple Pay"} to ${row.merchant}`
+      : row.kind === "applepay"
+        ? "Payment"
+        : "Manual adjustment";
+    lines.push(
+      `• ${label}: ${row.kind === "remove" ? "−" : "+"}${formatCurrency(row.amountCents)} (logged ${when})`,
+    );
+  }
+  if (!rows.length) lines.push("No saved adjustment details for this date.");
+  if (rows.length > 100) lines.push("Showing the first 100 entries.");
+  const net = rows.reduce(
+    (sum, r) => sum + (r.kind === "remove" ? -r.amountCents : r.amountCents),
+    0,
+  );
+  if (day && rows.length <= 100 && net !== day.totalCents)
+    lines.push(
+      "The saved adjustments do not fully explain this total; the remaining detail is unavailable.",
+    );
+  lines.push(
+    "Manual entries retain the summed amount per message, not the original individual numbers or purchase descriptions. Payment names are shown only when saved.",
+  );
+  return lines.join("\n");
 }
 
 // Weekly reports cover Monday–Sunday plus the month-to-date total; monthly

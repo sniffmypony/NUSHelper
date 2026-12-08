@@ -72,6 +72,8 @@ const TOOL_STATUS: Record<string, string> = {
   list_calendar_events: "Reading Google Calendar",
   expenditure_report: "Adding up spending",
   expenditure_breakdown: "Adding up spending",
+  expenditure_entries: "Reading saved spending entries",
+  log_expenditure_batch: "Updating spending dates",
 };
 
 export function chatTitle(text: string): string {

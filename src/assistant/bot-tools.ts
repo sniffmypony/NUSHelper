@@ -3,7 +3,8 @@ import {
   CALENDAR_REPEATS,
   looksLikeCalendarMessage,
 } from "../calendar/parser.js";
-import { isValidIsoDate, todayInSingapore } from "../dates.js";
+import { addDays, isValidIsoDate, todayInSingapore } from "../dates.js";
+import type { DatedSpendingInput } from "../expenditure-store.js";
 import { describeAcadWeek } from "../nus/week.js";
 import { parseExpenditureAmounts } from "../expenditure.js";
 import {
@@ -51,6 +52,8 @@ export interface BotActions {
     spendDate: string | undefined,
     mode: "add" | "remove",
   ): Promise<string>;
+  logExpenditureBatch(entries: DatedSpendingInput[]): Promise<string>;
+  expenditureEntries(date: string): Promise<string>;
   expenditureReport(period: "week" | "month", date?: string): Promise<string>;
   expenditureBreakdown(start: string, end: string): Promise<string>;
   classesOn(date: string): Promise<string>;
@@ -223,16 +226,49 @@ export const botActionTools: ChatCompletionFunctionTool[] = [
   ),
   tool(
     "log_expenditure",
-    "Add (or remove) amounts on a day's expenditure total in S$. Same as replying with numbers to the expenditure prompt.",
+    "Add (or remove) amounts on a day's expenditure total. For the same amount on each day of an inclusive range, supply date and end_date (up to 31 days). For different amounts/dates, use log_expenditure_batch. Combine amounts for the same date into one entry.",
     {
       amounts: {
         type: "string",
         description: 'Amounts separated by spaces, e.g. "5 3.9".',
       },
       date: isoDate("Day as YYYY-MM-DD; default today."),
+      end_date: isoDate(
+        "Optional last day of an inclusive range; date is required with this field.",
+      ),
       mode: { type: "string", enum: ["add", "remove"] },
     },
     ["amounts"],
+  ),
+  tool(
+    "log_expenditure_batch",
+    "Add or remove spending on multiple dates in one atomic request. Up to 31 distinct dates, one entry per date; combine amounts for the same date. A failed validation saves nothing.",
+    {
+      entries: {
+        type: "array",
+        minItems: 1,
+        maxItems: 31,
+        items: {
+          type: "object",
+          properties: {
+            date: isoDate("Day as YYYY-MM-DD."),
+            amounts: {
+              type: "string",
+              description: "Amounts separated by spaces, e.g. 5 3.9.",
+            },
+            mode: { type: "string", enum: ["add", "remove"] },
+          },
+          required: ["date", "amounts"],
+          additionalProperties: false,
+        },
+      },
+    },
+    ["entries"],
+  ),
+  tool(
+    "expenditure_entries",
+    "Show the actual saved spending adjustments and payment merchants for a day. Use when asked what made up a daily total or which amounts were logged. The original individual numbers in a summed manual message are not retained; never invent them.",
+    { date: isoDate("Day as YYYY-MM-DD; default today.") },
   ),
   tool(
     "expenditure_report",
@@ -442,12 +478,64 @@ export async function executeBotActionTool(
       if (mode !== "add" && mode !== "remove") {
         throw new BotToolError('"mode" must be "add" or "remove".');
       }
-      return actions.logExpenditure(
-        amountCents,
-        optionalIsoDate(args, "date"),
-        mode,
-      );
+      const date = optionalIsoDate(args, "date");
+      const end = optionalIsoDate(args, "end_date");
+      if (end) {
+        if (!date || end < date)
+          throw new BotToolError(
+            "A range requires date and end_date in chronological order.",
+          );
+        const entries: DatedSpendingInput[] = [];
+        for (let day = date; day <= end; day = addDays(day, 1)) {
+          if (entries.length === 31)
+            throw new BotToolError(
+              "A range can cover at most 31 days per call.",
+            );
+          entries.push({ date: day, amountCents, mode });
+        }
+        return actions.logExpenditureBatch(entries);
+      }
+      return actions.logExpenditure(amountCents, date, mode);
     }
+    case "log_expenditure_batch": {
+      if (
+        !Array.isArray(args.entries) ||
+        !args.entries.length ||
+        args.entries.length > 31
+      )
+        throw new BotToolError(
+          "entries must contain 1–31 dated spending entries.",
+        );
+      const entries: DatedSpendingInput[] = [];
+      for (const raw of args.entries) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw))
+          throw new BotToolError("Each entry must contain date and amounts.");
+        const row = raw as Record<string, unknown>;
+        const date = optionalIsoDate(row, "date");
+        const amountCents = parseExpenditureAmounts(
+          requiredText(row, "amounts"),
+        );
+        const mode = text(row, "mode") ?? "add";
+        if (
+          !date ||
+          amountCents === null ||
+          (mode !== "add" && mode !== "remove")
+        )
+          throw new BotToolError(
+            "Every entry needs a real date, valid non-negative amounts and add/remove mode.",
+          );
+        if (entries.some((e) => e.date === date))
+          throw new BotToolError(
+            "Combine amounts for the same date into one entry.",
+          );
+        entries.push({ date, amountCents, mode });
+      }
+      return actions.logExpenditureBatch(entries);
+    }
+    case "expenditure_entries":
+      return actions.expenditureEntries(
+        optionalIsoDate(args, "date") ?? todayInSingapore(),
+      );
     case "expenditure_report": {
       const period = text(args, "period");
       if (period !== "week" && period !== "month") {

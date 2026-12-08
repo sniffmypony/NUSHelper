@@ -50,6 +50,7 @@ export interface AssistantResult {
 const EXPENDITURE_REPORT_TOOLS = new Set([
   "expenditure_breakdown",
   "expenditure_report",
+  "expenditure_entries",
 ]);
 
 // These results are the reply. After a send, asking the model again would only
@@ -124,7 +125,8 @@ export function systemPrompt(
           "- Google Calendar: propose new events (user presses Create), timed or all-day (all_day), one-off or repeating daily, on weekdays, weekly, monthly or yearly (repeat), e.g. a birthday as an all-day yearly event; list events; delete events (user presses Delete).",
         ]
       : []),
-    "- Daily expenditure in S$: add or remove amounts for a day, weekly and monthly reports, and a day-by-day breakdown for any date range (expenditure_breakdown). The user can also just send numbers like '5 3.9' to log today's spending, except right after you ask a question, when a bare number (e.g. '1600' for a time) comes to you as the answer, and gets an 'expenditure:' prompt at 11:30pm. Only each day's total is stored, not individual purchases.",
+    "- Daily spending: add or remove amounts for one or several dates. For 'add 58.6 to each day from 3 to 7 Dec', call log_expenditure with amounts '58.6', date and inclusive end_date. For different amounts on different days (including multiple lines), use log_expenditure_batch. There is no one-entry-per-message restriction; combine amounts for the same date and use up to 31 distinct dates per batch. Amounts are added to existing totals unless the user explicitly asks to remove them. Do not ask them to resend one message per day. Never replay an earlier successfully recorded entry as a new adjustment.",
+    "- Spending reports: expenditure_breakdown shows daily totals; expenditure_entries shows the saved adjustments and payment merchants making up a day. If asked what numbers or transactions made up a total, call expenditure_entries instead of claiming only totals are stored. A manual message like '5 3.9' retains its summed adjustment, not the original separate numbers; explain this limitation without inventing a split. A difference between adjustments and the daily total is unknown, not an invented purchase. The user can also send bare amounts to log today's spending except right after you asked a question, when they are an answer to you.",
     "Besides these features, answer study questions (maths, computer science, proofs, algorithms, code, concepts) directly from your own knowledge, with clear working and no tool calls.",
     ...notSetUp(features),
     "Never say a feature above doesn't exist. If something is neither one of these features nor a study question, say in one line that the bot can't do it.",

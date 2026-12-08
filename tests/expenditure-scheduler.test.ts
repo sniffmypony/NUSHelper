@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { runExpenditureSchedule } from "../src/expenditure-service.js";
+import {
+  processCompletedExpenditureDays,
+  runExpenditureSchedule,
+} from "../src/expenditure-service.js";
 import type { ExpenditureStore } from "../src/expenditure-store.js";
 
 function fakeStore(overrides: Record<string, unknown> = {}): ExpenditureStore {
@@ -19,6 +22,17 @@ function fakeStore(overrides: Record<string, unknown> = {}): ExpenditureStore {
 }
 
 describe("expenditure schedule", () => {
+  it("queues all dates but sends corrected reports only once after a batch", async () => {
+    const store = fakeStore();
+    await processCompletedExpenditureDays(
+      ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-03"],
+      vi.fn(),
+      store,
+      new Date("2026-12-08T12:00:00Z"),
+    );
+    expect(store.queueReportsForDate).toHaveBeenCalledTimes(3);
+    expect(store.claimReports).toHaveBeenCalledTimes(1);
+  });
   it("sends the 11:30pm prompt after the deferred missing notice", async () => {
     const order: string[] = [];
     const store = fakeStore({

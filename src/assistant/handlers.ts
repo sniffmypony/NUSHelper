@@ -79,6 +79,7 @@ export const READ_ONLY_TOOLS = new Set([
   "list_calendar_events",
   "expenditure_report",
   "expenditure_breakdown",
+  "expenditure_entries",
 ]);
 
 type ChatAction = "typing" | "upload_document";

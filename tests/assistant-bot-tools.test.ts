@@ -43,6 +43,8 @@ function setup() {
     logExpenditure: vi
       .fn()
       .mockResolvedValue("2 November 2026: S$8.90 logged."),
+    logExpenditureBatch: vi.fn().mockResolvedValue("Added all dates."),
+    expenditureEntries: vi.fn().mockResolvedValue("Saved spending entries"),
     expenditureReport: vi.fn().mockResolvedValue("Weekly expenditure report"),
     expenditureBreakdown: vi.fn().mockResolvedValue("Thu 3 Dec: S$9.80"),
     classesOn: vi.fn().mockResolvedValue("No classes."),
@@ -261,6 +263,83 @@ describe("assistant bot-action tools", () => {
     await expect(
       toolbox.execute("expenditure_report", '{"period":"year"}'),
     ).resolves.toMatch(/^Error: /);
+  });
+
+  it("expands the screenshot's inclusive range into a single batch", async () => {
+    const { actions, toolbox } = setup();
+    await toolbox.execute(
+      "log_expenditure",
+      JSON.stringify({
+        amounts: "58.6",
+        date: "2026-12-03",
+        end_date: "2026-12-07",
+      }),
+    );
+    expect(actions.logExpenditureBatch).toHaveBeenCalledWith(
+      [3, 4, 5, 6, 7].map((day) => ({
+        date: `2026-12-0${day}`,
+        amountCents: 5860,
+        mode: "add",
+      })),
+    );
+    expect(actions.logExpenditure).not.toHaveBeenCalled();
+  });
+
+  it("accepts several dated lines and validates the whole batch before writing", async () => {
+    const { actions, toolbox } = setup();
+    const entries = [
+      { date: "2026-12-04", amounts: "58.6" },
+      { date: "2026-12-05", amounts: "5 3.90" },
+      { date: "2026-12-06", amounts: "2", mode: "remove" },
+    ];
+    await toolbox.execute("log_expenditure_batch", JSON.stringify({ entries }));
+    expect(actions.logExpenditureBatch).toHaveBeenCalledWith([
+      { date: "2026-12-04", amountCents: 5860, mode: "add" },
+      { date: "2026-12-05", amountCents: 890, mode: "add" },
+      { date: "2026-12-06", amountCents: 200, mode: "remove" },
+    ]);
+    actions.logExpenditureBatch.mockClear();
+    expect(
+      await toolbox.execute(
+        "log_expenditure_batch",
+        JSON.stringify({
+          entries: [...entries, { date: "2026-02-30", amounts: "5" }],
+        }),
+      ),
+    ).toMatch(/^Error:/);
+    expect(
+      await toolbox.execute(
+        "log_expenditure_batch",
+        JSON.stringify({ entries: [entries[0], entries[0]] }),
+      ),
+    ).toMatch(/^Error:/);
+    expect(
+      await toolbox.execute(
+        "log_expenditure",
+        JSON.stringify({
+          amounts: "58.6",
+          date: "2026-12-07",
+          end_date: "2026-12-03",
+        }),
+      ),
+    ).toMatch(/^Error:/);
+    expect(
+      await toolbox.execute(
+        "log_expenditure",
+        JSON.stringify({
+          amounts: "58.6",
+          date: "2026-10-01",
+          end_date: "2026-12-03",
+        }),
+      ),
+    ).toMatch(/^Error:/);
+    expect(actions.logExpenditureBatch).not.toHaveBeenCalled();
+  });
+
+  it("looks up saved entries for a day's actual recorded amounts", async () => {
+    const { actions, toolbox } = setup();
+    await toolbox.execute("expenditure_entries", '{"date":"2026-12-03"}');
+    expect(actions.expenditureEntries).toHaveBeenCalledWith("2026-12-03");
   });
 
   it("explains when bot actions are unavailable", async () => {

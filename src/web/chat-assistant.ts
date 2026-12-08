@@ -27,7 +27,6 @@ import {
 import { keepUserSpelling } from "../assistant/user-spelling.js";
 import { isCalendarConfigured } from "../calendar/config.js";
 import { telegramBotToken, telegramOwnerId } from "../env.js";
-import { calendarActions } from "./calendar-actions.js";
 import { webBotActions, undoCards } from "./chat-actions.js";
 import type { ChatCard } from "./chat-cards.js";
 import type { Assist } from "./chat.js";
@@ -45,7 +44,7 @@ export const webAssist: Assist = async (input) => {
   const telegram = new Telegram(telegramBotToken());
   const chatId = Number(ownerId);
   const cards: ChatCard[] = [];
-  const actions = webBotActions(ownerId, calendarActions, cards);
+  const actions = webBotActions(ownerId, cards);
   const toolbox = new AssistantToolbox(
     canvas,
     {
