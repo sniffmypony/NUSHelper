@@ -97,6 +97,25 @@ describe("rich Markdown replies", () => {
     );
   });
 
+  it("bolds monetary amounts and written dates without changing study formulas", async () => {
+    const telegram = telegramFake();
+    await sendReply(
+      telegram,
+      1,
+      "Paid $9.80 on 8 Dec 2026. Still $x = 1$.",
+      "markdown",
+      undefined,
+    );
+    expect(telegram.sendRichMessage).toHaveBeenCalledWith(
+      1,
+      "Paid **＄9.80** on **8 Dec 2026**. Still $x = 1$.",
+      undefined,
+    );
+    expect(protectCurrency("Already bold **$12.00**, and $2^n$.")).toBe(
+      "Already bold **＄12.00**, and $2^n$.",
+    );
+  });
+
   it("marks model replies as Markdown and bot texts as plain", async () => {
     const model = await runAssistant({
       create: vi.fn().mockResolvedValue(textReply("$2^n$ subsets")),

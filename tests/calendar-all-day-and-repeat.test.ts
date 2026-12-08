@@ -82,7 +82,7 @@ describe("showing all-day and repeating events", () => {
   it("formats all-day dates and repeats", () => {
     const birthday = parse("all day, Mum's birthday, 19-08-2027, yearly");
     expect(formatCalendarEvent(birthday)).toEqual({
-      date: "Thursday, 19 August 2027",
+      date: "19 Aug 2027",
       time: "All day",
     });
     expect(describeRepeat("yearly", birthday.startDateTime)).toBe(

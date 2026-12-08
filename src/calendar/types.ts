@@ -59,7 +59,10 @@ export type BotOwnedEvent = {
 
 export type StoredGoogleEvent = { id: string; htmlLink: string | null };
 
-export type CalendarAgendaEvent =
+export type CalendarAgendaEvent = {
+  busy?: boolean;
+  recurringEventId?: string;
+} & (
   | {
       id: string;
       title: string;
@@ -75,7 +78,8 @@ export type CalendarAgendaEvent =
       allDay: false;
       startDateTime: string;
       endDateTime: string;
-    };
+    }
+);
 
 export interface CalendarGateway {
   checkReadable(): Promise<void>;

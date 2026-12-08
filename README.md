@@ -60,6 +60,8 @@ Calendar messages need three comma-separated fields, `<time>, <title>, <DD-MM-YY
 
 ### Reminders, repeating to-dos and the nightly check-in
 
+Calendar summaries and confirmations show written dates such as **8 Dec 2026**. Before a calendar event is created or updated, overlapping busy events are listed and you must choose **Create anyway** or **Update anyway** to proceed; **Cancel** saves nothing. This applies to typed Telegram events, assistant confirmations and the website's Calendar page. Back-to-back events and events marked free (including birthdays) don't clash. For a new repeating event, the check covers its first 12 months; automatic deadline and exam synchronisation keeps its existing behaviour.
+
 - **Reminders:** `/remind 1800 text` is for today. Put a day first for later: `/remind tmr 0900 text`, `/remind 20-11 0900 text` or `/remind 20-11-2027 0900 text`, up to a year ahead. A date without a year means the next time it comes round. Each reminder arrives with **+15 min** and **+1 hr** buttons.
 - **Repeating to-dos:** `/every <when> <text>`, where `<when>` is `day`, `weekdays`, weekday names (`mon`, `mon,thu`) or a day of the month (`1`, `15`; the 29th–31st fall on the last day of shorter months). They join the to-do list at 8am. `/repeats` lists them with a button to stop each one.
 - **Nightly check-in:** at 11pm the to-do list is cleared and the message listing it has one button per item, plus **Move all to tomorrow**. A tapped item goes back on the fresh list. The buttons work until the next check-in.
@@ -86,6 +88,8 @@ Telegram can split a bot's private chat into topics. In [@BotFather](https://t.m
 - Without topics, or if you delete one, messages go to the main chat as before. `/topics` recreates anything missing.
 
 ### Expenditure
+
+Payment notifications use separate lines for the amount, recipient, time and status. Monetary amounts are bold, Singapore dollars display as `$`, and dates use `8 Dec 2026`. Counted, skipped, undone and foreign-currency payments use the same layout; spending confirmations and nightly check-ins show labelled totals. Weekly and monthly reports retain their report structure.
 
 Reply to the 11:30pm `expenditure:` prompt with amounts separated by spaces, commas or new lines (`10.95 11 3`). If nothing is logged, the prompt repeats at 1am and S$0.00 is recorded at 7am. A message made only of amounts at any other time is added to today's total, except within 10 minutes of the assistant asking you a question: then a bare number such as `1600` is your answer (a reminder time, a choice) and goes to the assistant. Each entry has **Add amount** / **Remove amount** buttons for 365 days. Weekly reports follow Sunday's entry and monthly reports follow the last day of the month. Only each day's total is stored, not individual purchases.
 

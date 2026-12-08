@@ -4,6 +4,10 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ScrollFade } from "../components/motion";
+import {
+  emphasizeMarkdown,
+  protectMarkdownCurrency,
+} from "../../../src/message-format";
 
 // The assistant's replies: Markdown with $...$ and $$...$$ LaTeX, as on
 // Telegram. Raw HTML in a reply is shown as text, never run.
@@ -12,9 +16,10 @@ import { ScrollFade } from "../components/motion";
 // escaped. A formula written as $$...$$ on one line (fine on Telegram) is
 // put on lines of its own, which is what makes it a display formula here.
 function prepareMarkdown(markdown: string): string {
-  return markdown
-    .replace(/\bS\$(?=\d)/g, "S\\$")
-    .replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, "$$$$\n$1\n$$$$");
+  return protectMarkdownCurrency(emphasizeMarkdown(markdown)).replace(
+    /^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm,
+    "$$$$\n$1\n$$$$",
+  );
 }
 
 export function Markdown({ text }: { text: string }) {

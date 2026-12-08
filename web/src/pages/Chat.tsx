@@ -159,7 +159,7 @@ function Cards({
             </div>
             {card.result && (
               <p
-                className={`mt-1 pl-6.5 text-[13px] ${card.state === "failed" ? "text-danger" : "text-muted"}`}
+                className={`mt-1 whitespace-pre-line pl-6.5 text-[13px] ${card.state === "failed" ? "text-danger" : "text-muted"}`}
               >
                 {card.result}
               </p>
@@ -178,7 +178,11 @@ function Cards({
                   disabled={busy !== null}
                   onClick={() => void press(index, "confirm")}
                 >
-                  {card.state === "failed" ? "Try again" : kind.confirm}
+                  {card.conflictWarning
+                    ? "Create anyway"
+                    : card.state === "failed"
+                      ? "Try again"
+                      : kind.confirm}
                 </Button>
                 {kind.cancel && (
                   <Button

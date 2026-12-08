@@ -58,6 +58,40 @@ const dinner: ParsedCalendarEvent = {
 afterEach(() => replaceSettingOverrides(new Map()));
 
 describe("the assistant's calendar through MCP", () => {
+  it("retains free events and recurring series identity for clash checks", () => {
+    expect(
+      agendaEvent({
+        id: "birthday",
+        transparency: "transparent",
+        recurringEventId: "birthdays",
+        start: { date: "2026-12-09" },
+        end: { date: "2026-12-10" },
+      }),
+    ).toMatchObject({ busy: false, recurringEventId: "birthdays" });
+  });
+
+  it("reads past four pages so later conflicts cannot be silently missed", async () => {
+    let page = 0;
+    const { gateway } = server(() => {
+      page += 1;
+      return json({
+        items: [
+          {
+            id: `event${page}`,
+            start: { date: "2026-12-09" },
+            end: { date: "2026-12-10" },
+          },
+        ],
+        ...(page < 5 ? { nextPageToken: `page${page + 1}` } : {}),
+      });
+    });
+    expect(
+      await gateway.listRange(
+        "2026-12-09T00:00:00+08:00",
+        "2027-12-09T00:00:00+08:00",
+      ),
+    ).toHaveLength(5);
+  });
   it("sends local times with the time zone named", () => {
     expect(localTime("2026-12-07T19:00:00+08:00")).toBe("2026-12-07T19:00:00");
     expect(localTime("2026-12-07T11:00:00Z")).toBe("2026-12-07T11:00:00");

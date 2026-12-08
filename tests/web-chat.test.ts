@@ -321,6 +321,38 @@ describe("website chats", () => {
 });
 
 describe("chat cards", () => {
+  it("keeps a clashing calendar card pending until Create anyway, with Cancel still available", async () => {
+    const run = executors();
+    run.addCalendarEvent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        needsConfirmation: true,
+        message: "Overlaps: Dinner",
+      })
+      .mockResolvedValueOnce({ ok: true, message: "Added" });
+    const card: ChatCard = {
+      type: "calendar-create",
+      line: "14:00-15:00, Lab, 27-11-2026",
+      label: "Lab",
+      state: "pending",
+    };
+    const warned = await applyCard(card, "confirm", run);
+    expect(warned).toMatchObject({
+      state: "pending",
+      conflictWarning: true,
+      result: "Overlaps: Dinner",
+    });
+    expect(run.addCalendarEvent).toHaveBeenLastCalledWith(card.line, false);
+    expect(await applyCard(warned, "cancel", run)).toMatchObject({
+      state: "cancelled",
+    });
+    expect(run.addCalendarEvent).toHaveBeenCalledTimes(1);
+    expect(await applyCard(warned, "confirm", run)).toMatchObject({
+      state: "done",
+    });
+    expect(run.addCalendarEvent).toHaveBeenLastCalledWith(card.line, true);
+  });
   const deleteCard: ChatCard = {
     type: "delete",
     kind: "todo",

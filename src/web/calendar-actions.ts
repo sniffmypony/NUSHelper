@@ -5,6 +5,10 @@ import { isCalendarConfigured } from "../calendar/config.js";
 import { assistantCalendarGateway } from "../calendar/assistant-gateway.js";
 import { getCalendarGateway } from "../calendar/google.js";
 import { parseCalendarEventMessage } from "../calendar/parser.js";
+import {
+  conflictMessage,
+  findCalendarConflicts,
+} from "../calendar/conflicts.js";
 import { db } from "../db/client.js";
 import { canvasDeadlines, reminders, tasks } from "../db/schema.js";
 import { telegramOwnerId } from "../env.js";
@@ -31,7 +35,11 @@ import { calendarRange, type CalendarRange } from "./calendar.js";
 // What the website's calendar can do. Each change goes through the same
 // code as the bot's commands, so the same rules apply.
 
-export type ActionResult = { ok: boolean; message: string };
+export type ActionResult = {
+  ok: boolean;
+  message: string;
+  needsConfirmation?: boolean;
+};
 
 export interface CalendarActions {
   range(start: string, end: string): Promise<CalendarRange>;
@@ -50,7 +58,11 @@ export interface CalendarActions {
   // A reminder that follows a Google Calendar event, `offsetMin` before it.
   linkReminder(eventId: string, offsetMin: number): Promise<ActionResult>;
   // From a chat card (the assistant's proposal): through its calendar access.
-  addEvent(line: string, viaAssistant?: boolean): Promise<ActionResult>;
+  addEvent(
+    line: string,
+    viaAssistant?: boolean,
+    allowConflicts?: boolean,
+  ): Promise<ActionResult>;
   deleteEvent(id: string, viaAssistant?: boolean): Promise<ActionResult>;
 }
 
@@ -265,7 +277,7 @@ export const calendarActions: CalendarActions = {
     };
   },
 
-  async addEvent(line, viaAssistant = false) {
+  async addEvent(line, viaAssistant = false, allowConflicts = false) {
     if (!isCalendarConfigured()) {
       return { ok: false, message: "Google Calendar isn't set up." };
     }
@@ -279,6 +291,15 @@ export const calendarActions: CalendarActions = {
     const gateway = viaAssistant
       ? await assistantCalendarGateway()
       : await getCalendarGateway();
+    if (!allowConflicts) {
+      const conflicts = await findCalendarConflicts(gateway, parsed.event);
+      if (conflicts.length)
+        return {
+          ok: false,
+          needsConfirmation: true,
+          message: conflictMessage(parsed.event, conflicts),
+        };
+    }
     // Google event ids may use 0-9 and a-v; random hex fits.
     const eventId = randomBytes(16).toString("hex");
     await gateway.create(eventId, parsed.event, eventId, WEB_CHAT, 0);

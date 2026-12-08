@@ -36,7 +36,7 @@ export function expenditureKeyboard(date: string) {
 }
 
 export function expenditureConfirmation(date: string, cents: number): string {
-  return `Expenditure for ${formatLongDate(date)}: ${formatCurrency(cents)}`;
+  return `Spending updated\nDate: ${formatLongDate(date)}\nDay total: ${formatCurrency(cents)}`;
 }
 
 export async function dispatchExpenditureReports(
@@ -116,11 +116,11 @@ async function promptFor(
 }> {
   const summary = applePay ? await applePay(spendDate) : null;
   if (!summary || (summary.count === 0 && !summary.waiting)) {
-    return { text: "expenditure:" };
+    return { text: nightlyPrompt({ count: 0, cents: 0 }, spendDate) };
   }
-  if (summary.count === 0) return { text: nightlyPrompt(summary) };
+  if (summary.count === 0) return { text: nightlyPrompt(summary, spendDate) };
   return {
-    text: nightlyPrompt(summary),
+    text: nightlyPrompt(summary, spendDate),
     replyMarkup: thatsAllKeyboard(spendDate),
   };
 }
@@ -186,8 +186,8 @@ export async function runExpenditureSchedule(
         const [day] = await store.daysInRange(yesterday, yesterday);
         await send(
           day?.status === "auto"
-            ? `No reply for ${formatLongDate(yesterday)}; recorded ${formatCurrency(day.totalCents)} from Apple Pay.`
-            : `No expenditure was logged for ${formatLongDate(yesterday)}; recorded S$0.00.`,
+            ? `Spending recorded automatically\nDate: ${formatLongDate(yesterday)}\nDay total: ${formatCurrency(day.totalCents)}\nNo reply received; kept your recorded payments.`
+            : `No spending logged\nDate: ${formatLongDate(yesterday)}\nDay total: $0.00\nRecorded automatically after no reply.`,
           { chatId, replyMarkup: expenditureKeyboard(yesterday) },
         );
       } catch (error) {

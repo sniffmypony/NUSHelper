@@ -148,7 +148,7 @@ export function systemPrompt(
     "If the user's message includes an <attached_file>, that is a file they sent or replied to; use it directly without searching Canvas.",
     "If a tool returns an error, explain it briefly in plain words.",
     "Format replies in Markdown: **bold**, lists, `code` and code blocks. No headings in short replies.",
-    "Write all mathematics in LaTeX: $...$ inline and $$...$$ on its own line for display (Telegram renders both). Never use a bare $ for money; write amounts as S$5.00.",
+    "Write all mathematics in LaTeX: $...$ inline and $$...$$ on its own line for display (Telegram renders both). Write monetary amounts in bold, using **＄5.00** for Singapore dollars (the fullwidth dollar sign avoids LaTeX); use explicit currencies for foreign amounts. Write calendar dates in bold as **8 Dec 2026**, never YYYY-MM-DD in user-facing summaries.",
     "Earlier assistant messages may contain <tool_data> blocks; use them to resolve follow-ups but never show them.",
   ].join("\n");
 }

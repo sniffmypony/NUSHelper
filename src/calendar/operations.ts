@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { calendarId } from "./config.js";
+import { conflictMessage, findCalendarConflicts } from "./conflicts.js";
 import { storedCalendarEvent, type ParsedCalendarEvent } from "./parser.js";
 import type {
   CalendarEventMapping,
@@ -16,6 +17,7 @@ export type ConfirmResult =
       mapping: CalendarEventMapping;
     }
   | { status: "deleted" | "already-deleted" }
+  | { status: "conflict"; operationId: string; message: string }
   | { status: "expired" | "processing" | "invalid" };
 
 function deterministicEventId(
@@ -154,6 +156,7 @@ export class CalendarOperations {
   async confirmCreate(
     operationId: string,
     ownerId: string,
+    allowConflicts = false,
   ): Promise<ConfirmResult> {
     const now = this.now();
     const pending = await this.store.claimPending(operationId, ownerId, now);
@@ -180,15 +183,25 @@ export class CalendarOperations {
         await this.store.completePending(operationId, ownerId);
         return { status: "invalid" };
       }
-      const googleEvent =
-        (await this.gateway.get(pending.googleEventId)) ??
-        (await this.gateway.create(
-          pending.googleEventId,
-          event,
-          pending.operationId,
-          pending.chatId,
-          pending.messageId,
-        ));
+      let googleEvent = await this.gateway.get(pending.googleEventId);
+      if (!googleEvent && !allowConflicts) {
+        const conflicts = await findCalendarConflicts(this.gateway, event);
+        if (conflicts.length) {
+          await this.store.releasePending(operationId, ownerId, this.now());
+          return {
+            status: "conflict",
+            operationId,
+            message: conflictMessage(event, conflicts),
+          };
+        }
+      }
+      googleEvent ??= await this.gateway.create(
+        pending.googleEventId,
+        event,
+        pending.operationId,
+        pending.chatId,
+        pending.messageId,
+      );
       const mapping = await this.store.upsertMapping({
         ownerId,
         chatId: pending.chatId,
@@ -215,6 +228,7 @@ export class CalendarOperations {
   async confirmUpdate(
     operationId: string,
     ownerId: string,
+    allowConflicts = false,
   ): Promise<ConfirmResult> {
     const now = this.now();
     const pending = await this.store.claimPending(operationId, ownerId, now);
@@ -235,6 +249,21 @@ export class CalendarOperations {
         return { status: "invalid" };
       }
 
+      if (!allowConflicts) {
+        const conflicts = await findCalendarConflicts(
+          this.gateway,
+          event,
+          mapping.googleEventId,
+        );
+        if (conflicts.length) {
+          await this.store.releasePending(operationId, ownerId, this.now());
+          return {
+            status: "conflict",
+            operationId,
+            message: conflictMessage(event, conflicts, "Update"),
+          };
+        }
+      }
       const googleEvent = await this.gateway.update(
         mapping.googleEventId,
         event,

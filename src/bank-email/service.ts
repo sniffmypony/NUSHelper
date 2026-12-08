@@ -1,5 +1,5 @@
 import { DateTime } from "luxon";
-import { cleanField } from "../apple-pay/payments.js";
+import { cleanField, paymentTime } from "../apple-pay/payments.js";
 import type { Send } from "../apple-pay/service.js";
 import type { ApplePayStore } from "../apple-pay/store.js";
 import { SINGAPORE_TIME_ZONE } from "../dates.js";
@@ -39,12 +39,6 @@ export function askKeyboard(id: number) {
 }
 
 const zone = { zone: SINGAPORE_TIME_ZONE };
-
-function whenText(date: Date): string {
-  return DateTime.fromJSDate(date)
-    .setZone(SINGAPORE_TIME_ZONE)
-    .toFormat("d LLL, HH:mm");
-}
 
 export async function receiveBankEmail(
   body: unknown,
@@ -165,15 +159,19 @@ export async function receiveBankEmail(
 
   const amount =
     payment.cents !== null ? formatCurrency(payment.cents) : payment.amountText;
-  const to = payment.to ? ` to ${payment.to}` : "";
-  const aiNote = payment.byAi ? "\n(Read by AI: check the amount.)" : "";
   const question =
     payment.cents !== null
-      ? "Count it as spending?"
-      : "How much was it in S$? Tap Edit amount, or Skip.";
+      ? "Count as spending?"
+      : "How much was paid in SGD? Tap Edit amount, or Skip.";
   try {
     await deps.send(
-      `🧾 ${payment.type}: ${amount}${to}\n${whenText(payment.occurredAt)}${aiNote}\n${question}`,
+      [
+        `${payment.type.replace(/PayLah!/g, "PayLah")}: ${amount}`,
+        ...(payment.to ? [`Paid to: ${payment.to}`] : []),
+        `Time: ${paymentTime(payment.occurredAt)}`,
+        ...(payment.byAi ? ["Read by AI — please check the details."] : []),
+        question,
+      ].join("\n"),
       { replyMarkup: askKeyboard(saved.id) },
     );
   } catch (error) {

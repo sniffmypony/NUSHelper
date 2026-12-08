@@ -388,8 +388,8 @@ export function formatCalendarEvent(event: ParsedCalendarEvent): {
     return {
       date:
         last > start
-          ? `${start.toFormat("cccc, d LLLL yyyy")} – ${last.toFormat("cccc, d LLLL yyyy")}`
-          : start.toFormat("cccc, d LLLL yyyy"),
+          ? `${start.toFormat("d LLL yyyy")} – ${last.toFormat("d LLL yyyy")}`
+          : start.toFormat("d LLL yyyy"),
       time: "All day",
     };
   }
@@ -399,11 +399,11 @@ export function formatCalendarEvent(event: ParsedCalendarEvent): {
   const end = DateTime.fromISO(event.endDateTime, { setZone: true }).setZone(
     FIXED_TIME_ZONE,
   );
-  const date = start.toFormat("cccc, d LLLL yyyy");
+  const date = start.toFormat("d LLL yyyy");
   const endDate =
     end.toFormat("yyyy-LL-dd") === start.toFormat("yyyy-LL-dd")
       ? ""
-      : ` (${end.toFormat("d LLL")})`;
+      : ` (${end.toFormat("d LLL yyyy")})`;
   return {
     date,
     time: `${start.toFormat("h:mm a")}–${end.toFormat("h:mm a")}${endDate}`,

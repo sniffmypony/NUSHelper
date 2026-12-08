@@ -135,7 +135,23 @@ async function replyForResult(
   ctx: Context,
   result: ConfirmResult,
   requested: "create" | "update" | "delete",
+  viaAssistant = false,
 ) {
+  if (result.status === "conflict") {
+    await removeKeyboard(ctx);
+    return ctx.reply(
+      result.message,
+      Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            requested === "update" ? "Update anyway" : "Create anyway",
+            `cal:${viaAssistant ? "a" : ""}${requested}-any:${result.operationId}`,
+          ),
+          Markup.button.callback("Cancel", `cal:cancel:${result.operationId}`),
+        ],
+      ]),
+    );
+  }
   if (
     result.status === "created" ||
     result.status === "updated" ||
@@ -325,17 +341,18 @@ export function registerCalendarHandlers(
   bot: Telegraf<Context>,
   ownerId: string,
 ): void {
-  bot.action(/^cal:(a?)create:([0-9a-f-]{36})$/, async (ctx) => {
+  bot.action(/^cal:(a?)create(-any)?:([0-9a-f-]{36})$/, async (ctx) => {
     const viaAssistant = ctx.match[1] === "a";
-    const operationId = ctx.match[2];
+    const operationId = ctx.match[3];
     await answerCallback(ctx);
     try {
       await replyForResult(
         ctx,
         await (
           await operations(viaAssistant)
-        ).confirmCreate(operationId, ownerId),
+        ).confirmCreate(operationId, ownerId, Boolean(ctx.match[2])),
         "create",
+        viaAssistant,
       );
     } catch (error) {
       console.error(
@@ -345,17 +362,18 @@ export function registerCalendarHandlers(
     }
   });
 
-  bot.action(/^cal:(a?)update:([0-9a-f-]{36})$/, async (ctx) => {
+  bot.action(/^cal:(a?)update(-any)?:([0-9a-f-]{36})$/, async (ctx) => {
     const viaAssistant = ctx.match[1] === "a";
-    const operationId = ctx.match[2];
+    const operationId = ctx.match[3];
     await answerCallback(ctx);
     try {
       await replyForResult(
         ctx,
         await (
           await operations(viaAssistant)
-        ).confirmUpdate(operationId, ownerId),
+        ).confirmUpdate(operationId, ownerId, Boolean(ctx.match[2])),
         "update",
+        viaAssistant,
       );
     } catch (error) {
       console.error(

@@ -13,6 +13,7 @@ import { formatCalendarAgenda } from "../../src/calendar/agenda.js";
 import { canvasDeadlineSection } from "../../src/canvas/deadlines.js";
 import { todaysClassesSection } from "../../src/nus/timetable.js";
 import { acadWeekLabel } from "../../src/nus/week.js";
+import { formatLongDate } from "../../src/expenditure.js";
 import { addDueRecurringTodos } from "../../src/recurring.js";
 import { isVercelCron, readCalendarDays } from "../../src/scheduled-jobs.js";
 import { sendToTopic } from "../../src/topics.js";
@@ -118,7 +119,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   if (calendarEvents.length) {
     sections.push(
-      `📅 Calendar — today through ${dayAfterTomorrow}:\n` +
+      `📅 Calendar — today through ${formatLongDate(dayAfterTomorrow)}:\n` +
         formatCalendarAgenda(calendarEvents),
     );
   }

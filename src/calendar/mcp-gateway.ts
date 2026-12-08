@@ -54,6 +54,12 @@ export function agendaEvent(raw: unknown): CalendarAgendaEvent | null {
       text(event.title)?.trim() ||
       "(Untitled event)",
     htmlLink: text(event.htmlLink) ?? text(event.url),
+    ...(event.transparency === "transparent" || event.busy === false
+      ? { busy: false }
+      : {}),
+    ...(text(event.recurringEventId)
+      ? { recurringEventId: text(event.recurringEventId)! }
+      : {}),
   };
   const startDate = text(start.date);
   const endDate = text(end.date);
@@ -127,8 +133,8 @@ export class McpCalendarGateway implements CalendarGateway {
   ): Promise<CalendarAgendaEvent[]> {
     const events: CalendarAgendaEvent[] = [];
     let pageToken: string | undefined;
-    // A few pages at most: the assistant shows up to 40 events.
-    for (let page = 0; page < 4; page += 1) {
+    // Conflict checks need every occurrence, even beyond what a digest shows.
+    do {
       const json = (await this.call("list_events", {
         startTime: localTime(timeMin),
         endTime: localTime(timeMax),
@@ -142,8 +148,7 @@ export class McpCalendarGateway implements CalendarGateway {
         if (event) events.push(event);
       }
       pageToken = text(json?.nextPageToken) ?? undefined;
-      if (!pageToken) break;
-    }
+    } while (pageToken);
     return events;
   }
 

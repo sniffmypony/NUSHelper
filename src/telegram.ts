@@ -1,4 +1,5 @@
 import { telegramBotToken, telegramOwnerId } from "./env.js";
+import { formattedMessage } from "./message-format.js";
 
 interface TelegramApiResponse {
   ok?: boolean;
@@ -52,7 +53,7 @@ export async function sendTelegramMessage(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: options.chatId ?? ownerId,
-        text,
+        ...formattedMessage(text),
         ...(options.threadId ? { message_thread_id: options.threadId } : {}),
         ...(options.silent ? { disable_notification: true } : {}),
         ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),

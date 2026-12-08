@@ -156,7 +156,7 @@ describe("receiving a payment", () => {
     });
     expect(reply).toEqual({
       status: 200,
-      text: "Logged S$5.40 at Starbucks (DBS Visa). Today: S$5.40",
+      text: "Logged $5.40 at Starbucks (DBS Visa). Today: $5.40",
     });
     expect(store.rows[0]).toMatchObject({
       spendDate: "2026-11-25",
@@ -165,7 +165,7 @@ describe("receiving a payment", () => {
       status: "counted",
     });
     expect(send).toHaveBeenCalledWith(
-      "💳 Apple Pay: S$5.40 at Starbucks (DBS Visa)\nToday: S$5.40",
+      "Apple Pay: $5.40\nPaid to: Starbucks\nCard: DBS Visa\nTime: 25 Nov 2026, 12:31\nStatus: Counted as spending\nToday's total: $5.40",
       {
         replyMarkup: {
           inline_keyboard: [[{ text: "Undo", callback_data: "ap:undo:1" }]],
@@ -202,7 +202,7 @@ describe("receiving a payment", () => {
       new Date(NOW.getTime() + 30 * 60_000),
     );
     expect(send).toHaveBeenCalledWith(
-      expect.stringContaining("How much was that in S$?"),
+      expect.stringContaining("How much was paid in SGD?"),
       {
         replyMarkup: {
           inline_keyboard: [
@@ -221,7 +221,9 @@ describe("receiving a payment", () => {
       "123",
       new Date(NOW.getTime() + 60_000),
     );
-    expect(counted).toBe("Counted ¥500 at Lawson as S$4.12.\nToday: S$4.12");
+    expect(counted).toBe(
+      "Payment counted\nPaid to: Lawson\nOriginal amount: ¥500\nAmount counted: $4.12\nToday's total: $4.12",
+    );
     expect(await applySgdReply(store, 100, "123", NOW)).toBeNull();
   });
 
@@ -266,10 +268,10 @@ describe("Undo and Skip", () => {
     const { store, receive } = setup();
     await receive({ amount: "S$5.40", merchant: "Starbucks" });
     await receive({ amount: "S$3.00", merchant: "Kopi" });
-    expect(await undoPayment(store, 1, "123", NOW)).toBe(
-      "Undone: S$5.40 at Starbucks\nToday: S$3.00",
+    expect(await undoPayment(store, 1, "123")).toBe(
+      "Payment undone\nAmount: $5.40\nPaid to: Starbucks\nSpending date: 25 Nov 2026\nUpdated day total: $3.00",
     );
-    expect(await undoPayment(store, 1, "123", NOW)).toBe(
+    expect(await undoPayment(store, 1, "123")).toBe(
       "That payment was already undone.",
     );
   });
@@ -278,7 +280,7 @@ describe("Undo and Skip", () => {
     const { store, receive } = setup();
     await receive({ amount: "€3,50", merchant: "Café" });
     expect(await skipPayment(store, 1)).toBe(
-      "Skipped: €3,50 at Café isn't counted.",
+      "Payment skipped\nAmount: €3,50\nPaid to: Café\nStatus: Not counted as spending",
     );
     expect(await applySgdReply(store, 500, "123", NOW)).toBeNull();
   });
@@ -286,8 +288,8 @@ describe("Undo and Skip", () => {
 
 describe("the 11:30pm message", () => {
   it("shows Apple Pay's total and asks only for the rest", () => {
-    expect(nightlyPrompt({ count: 1, cents: 540 })).toBe(
-      "expenditure: Recorded automatically today S$5.40 (1 payment). Anything else, like cash or online? Reply with the amounts, or tap That's all.",
+    expect(nightlyPrompt({ count: 1, cents: 540 }, "2026-11-25")).toBe(
+      "Daily spending — 25 Nov 2026\nAlready recorded: $5.40\nPayments counted: 1\nAny other spending? Send the amounts or tap That's all.",
     );
   });
 });
