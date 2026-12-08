@@ -255,6 +255,12 @@ Once connected, the assistant lists, adds and deletes events through the MCP ser
 
 ### 7. Optional: Canvas
 
+**Automatic token renewal (NUS):** enabled by default when a working token and `https://canvas.nus.edu.sg` are configured. The existing 7:30am Singapore daily Canvas job creates a 30-day replacement on its first check, verifies the account and course-read access, and only then switches the encrypted website Settings override. Later checks renew when seven days remain. The first managed token is created on the deployed server so it can be saved securely; no key is copied into Git or returned to the browser. Website Settings continue to take precedence over Vercel variables.
+
+Settings → School → **Canvas renewal** shows status/expiry, lets you run a check with a fresh owner sign-in, and lets you turn renewal off (`CANVAS_TOKEN_AUTO_RENEW=false` also opts out). Existing tokens are never regenerated or revoked. One previous credential is retained encrypted for manual recovery; older tokens remain in Canvas until they expire or you remove them. Changing the Telegram bot token still makes stored credentials unreadable; keep Vercel fallback credentials current.
+
+Creation is protected by a durable claim across serverless invocations. A captured replacement is saved encrypted before validation and can resume validation after a network failure. An uncertain creation result (including a timeout or interrupted invocation) pauses further creation for that credential instead of retrying and accumulating tokens. Review the displayed purpose in Canvas Account → Settings and supply a fresh working key to begin a new operation. A manual key change during renewal is not overwritten. The first scheduled run, future renewal permissions, and continued NUS policy support are operational prerequisites; this does not guarantee indefinite renewal. No database migration is required.
+
 In Canvas, go to **Account → Settings → New access token**, and set `CANVAS_API_TOKEN` and `CANVAS_BASE_URL`. The token can act as you on Canvas, so keep it only in Vercel.
 
 ## Environment variables

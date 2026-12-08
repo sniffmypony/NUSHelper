@@ -3,6 +3,9 @@
   "buildCommand": "pnpm --filter nushelper-web build",
   "outputDirectory": "web/dist",
   "functions": {
+    "api/cron/canvas-deadlines.ts": {
+      "maxDuration": 300
+    },
     "api/webhook.ts": {
       "maxDuration": 300
     },

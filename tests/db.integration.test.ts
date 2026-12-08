@@ -13,6 +13,238 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     return { db, sql };
   }
 
+  async function renewalFixture(
+    run: (
+      fixture: Awaited<ReturnType<typeof renewalConnection>>,
+    ) => Promise<void>,
+  ) {
+    const fixture = await renewalConnection();
+    const clean = async () => {
+      await fixture.db.execute(
+        fixture.sql`delete from bot_settings where key in ('CANVAS_BASE_URL','CANVAS_TOKEN_AUTO_RENEW','CANVAS_TOKEN_RENEWAL_STATE')`,
+      );
+      await fixture.db.execute(
+        fixture.sql`delete from bot_secrets where key in ('CANVAS_API_TOKEN','CANVAS_API_TOKEN_PENDING','CANVAS_API_TOKEN_PREVIOUS')`,
+      );
+      await fixture.db.execute(
+        fixture.sql`delete from settings_audit where key = 'CANVAS_API_TOKEN' and action = 'automatically renewed'`,
+      );
+    };
+    await clean();
+    try {
+      await fixture.settings.setValue(
+        "CANVAS_BASE_URL",
+        "https://canvas.nus.edu.sg",
+      );
+      await fixture.settings.setValue("CANVAS_TOKEN_AUTO_RENEW", "true");
+      await fixture.settings.setSecret(
+        "CANVAS_API_TOKEN",
+        fixture.encrypt("old-fixture", fixture.key),
+        "ture",
+      );
+      await run(fixture);
+    } finally {
+      await clean();
+    }
+  }
+
+  async function renewalConnection() {
+    const connection = await connect();
+    const { canvasRenewalStore } =
+      await import("../src/canvas/renewal-store.js");
+    const { settingsStore: settings } =
+      await import("../src/settings/store.js");
+    const { encryptSecret: encrypt, decryptSecret: decrypt } =
+      await import("../src/settings/crypto.js");
+    const { credentialFingerprint } =
+      await import("../src/canvas/token-renewal.js");
+    const key = "renewal-fixture-bot-key";
+    const store = canvasRenewalStore(() => key);
+    const state = {
+      phase: "creating" as const,
+      operation: "fixture-op",
+      fingerprint: credentialFingerprint(
+        "https://canvas.nus.edu.sg",
+        "old-fixture",
+      ),
+      origin: "https://canvas.nus.edu.sg",
+      startedAt: "2026-12-09T00:00:00Z",
+      purpose: "fixture-purpose",
+      userId: "42",
+    };
+    return {
+      ...connection,
+      store,
+      settings,
+      encrypt,
+      decrypt,
+      key,
+      state,
+      credentialFingerprint,
+    };
+  }
+
+  it("persists pending tokens encrypted and atomically activates only the validated replacement", async () =>
+    renewalFixture(
+      async ({
+        store,
+        settings,
+        key,
+        decrypt,
+        state,
+        credentialFingerprint,
+      }) => {
+        expect(await store.compareAndSet(null, state)).toBe(true);
+        const pending = {
+          ...state,
+          phase: "pending" as const,
+          tokenId: "123",
+          expiresAt: "2027-01-08T00:00:00Z",
+        };
+        expect(
+          await store.savePending(
+            JSON.stringify(state),
+            pending,
+            "new-fixture",
+          ),
+        ).toBe(true);
+        let secrets = await settings.secrets();
+        expect(
+          secrets.get("CANVAS_API_TOKEN_PENDING")?.ciphertext,
+        ).not.toContain("new-fixture");
+        expect(decrypt(secrets.get("CANVAS_API_TOKEN")!.ciphertext, key)).toBe(
+          "old-fixture",
+        );
+        const ready = {
+          ...pending,
+          phase: "ready" as const,
+          fingerprint: credentialFingerprint(state.origin, "new-fixture"),
+        };
+        expect(
+          await store.promote(JSON.stringify(pending), ready, "new-fixture"),
+        ).toBe(true);
+        secrets = await settings.secrets();
+        expect(decrypt(secrets.get("CANVAS_API_TOKEN")!.ciphertext, key)).toBe(
+          "new-fixture",
+        );
+        expect(
+          decrypt(secrets.get("CANVAS_API_TOKEN_PREVIOUS")!.ciphertext, key),
+        ).toBe("old-fixture");
+        expect(secrets.has("CANVAS_API_TOKEN_PENDING")).toBe(false);
+        expect((await settings.audit(1))[0]).toMatchObject({
+          key: "CANVAS_API_TOKEN",
+          action: "automatically renewed",
+        });
+        expect(
+          await store.promote(JSON.stringify(pending), ready, "new-fixture"),
+        ).toBe(false);
+      },
+    ));
+
+  it("does not overwrite a manually changed Canvas key or activate after renewal is disabled", async () =>
+    renewalFixture(
+      async ({
+        store,
+        settings,
+        key,
+        encrypt,
+        decrypt,
+        state,
+        credentialFingerprint,
+      }) => {
+        expect(await store.compareAndSet(null, state)).toBe(true);
+        const pending = {
+          ...state,
+          phase: "pending" as const,
+          tokenId: "123",
+          expiresAt: "2027-01-08T00:00:00Z",
+        };
+        await store.savePending(JSON.stringify(state), pending, "new-fixture");
+        await settings.setSecret(
+          "CANVAS_API_TOKEN",
+          encrypt("manual-fixture", key),
+          "ture",
+        );
+        const ready = {
+          ...pending,
+          phase: "ready" as const,
+          fingerprint: credentialFingerprint(state.origin, "new-fixture"),
+        };
+        expect(
+          await store.promote(JSON.stringify(pending), ready, "new-fixture"),
+        ).toBe(false);
+        expect(
+          decrypt(
+            (await settings.secrets()).get("CANVAS_API_TOKEN")!.ciphertext,
+            key,
+          ),
+        ).toBe("manual-fixture");
+        await settings.setSecret(
+          "CANVAS_API_TOKEN",
+          encrypt("old-fixture", key),
+          "ture",
+        );
+        await settings.setValue("CANVAS_TOKEN_AUTO_RENEW", "false");
+        expect(
+          await store.promote(JSON.stringify(pending), ready, "new-fixture"),
+        ).toBe(false);
+        expect(await store.compareAndSet(JSON.stringify(pending), state)).toBe(
+          false,
+        );
+      },
+    ));
+
+  it("claims one durable renewal operation across independent concurrent requests", async () =>
+    renewalFixture(async ({ store, state }) => {
+      const claims = await Promise.all([
+        store.compareAndSet(null, state),
+        store.compareAndSet(null, { ...state, operation: "other" }),
+      ]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+    }));
+
+  it("a concurrent manual Canvas key update wins over renewal promotion", async () =>
+    renewalFixture(
+      async ({
+        store,
+        settings,
+        key,
+        encrypt,
+        decrypt,
+        state,
+        credentialFingerprint,
+      }) => {
+        await store.compareAndSet(null, state);
+        const pending = {
+          ...state,
+          phase: "pending" as const,
+          tokenId: "123",
+          expiresAt: "2027-01-08T00:00:00Z",
+        };
+        await store.savePending(JSON.stringify(state), pending, "new-fixture");
+        const ready = {
+          ...pending,
+          phase: "ready" as const,
+          fingerprint: credentialFingerprint(state.origin, "new-fixture"),
+        };
+        // Separate requests race for the transaction-scoped settings lock.
+        await Promise.all([
+          store.promote(JSON.stringify(pending), ready, "new-fixture"),
+          settings.setSecret(
+            "CANVAS_API_TOKEN",
+            encrypt("manual-fixture", key),
+            "ture",
+          ),
+        ]);
+        expect(
+          decrypt(
+            (await settings.secrets()).get("CANVAS_API_TOKEN")!.ciphertext,
+            key,
+          ),
+        ).toBe("manual-fixture");
+      },
+    ));
+
   it("commits and rolls back transactions", async () => {
     const { db, sql } = await connect();
     await db.execute(sql`create table if not exists client_check (n int)`);

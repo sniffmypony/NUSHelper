@@ -12,6 +12,7 @@ import {
 import { canvasConfig, isCanvasConfigured } from "../../src/env.js";
 import { isVercelCron } from "../../src/scheduled-jobs.js";
 import { sendToTopic } from "../../src/topics.js";
+import { scheduledCanvasRenewal } from "../../src/canvas/renewal-runtime.js";
 
 // Daily, before the 8am message: copies upcoming Canvas deadlines, puts them
 // on Google Calendar, and says what is new, moved or gone.
@@ -23,6 +24,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Settings changed on the website override Vercel's.
   await refreshSettings();
   if (!isCanvasConfigured()) return res.status(200).send("canvas off");
+
+  // Renew before the sync so this request immediately uses the validated key.
+  // Renewal/notification trouble must not stop the existing deadline sync.
+  try {
+    await scheduledCanvasRenewal();
+  } catch (error) {
+    console.error(
+      `Canvas renewal notice failed (${error instanceof Error ? error.name : typeof error})`,
+    );
+  }
 
   try {
     const { baseUrl, token } = canvasConfig();

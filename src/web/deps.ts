@@ -35,6 +35,7 @@ import {
   webhookUrlFor,
 } from "../telegram-webhook.js";
 import { webhookSecretFor } from "../webhook-secret.js";
+import { canvasRenewal } from "../canvas/renewal-runtime.js";
 
 let botUsername: Promise<string> | undefined;
 
@@ -59,6 +60,7 @@ function aiClient(): OpenAI {
 }
 
 export const webDependencies: WebDependencies = {
+  canvasRenewal,
   botToken: telegramBotToken,
   ownerId: telegramOwnerId,
   nowSeconds: () => Math.floor(Date.now() / 1000),

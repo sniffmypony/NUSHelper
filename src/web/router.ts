@@ -12,6 +12,10 @@ import {
 } from "../settings/definitions.js";
 import type { SettingsStore } from "../settings/store.js";
 import {
+  CANVAS_RENEWAL_ENABLED,
+  type RenewalResult,
+} from "../canvas/token-renewal.js";
+import {
   SESSION_COOKIE,
   SESSION_SECONDS,
   isFresh,
@@ -96,6 +100,10 @@ export interface WebDependencies {
   chat: ChatDependencies;
   planner: PlannerActions;
   settingsChanged(): Promise<void>;
+  canvasRenewal?: {
+    status(): Promise<RenewalResult>;
+    check(): Promise<RenewalResult>;
+  };
 }
 
 export const CSRF_HEADER = "x-nushelper";
@@ -253,6 +261,39 @@ export async function handleWebRequest(
       : fail(401, "Sign in again to change keys (for your safety).");
 
   try {
+    if (route === "canvas/renewal") {
+      if (!deps.canvasRenewal)
+        return fail(404, "Canvas renewal is unavailable.");
+      if (method === "GET") return json(200, await deps.canvasRenewal.status());
+      if (method === "POST") {
+        const stale = needFresh();
+        if (stale) return stale;
+        const action = text(request.body, "action");
+        if (action === "check") {
+          try {
+            return json(200, await deps.canvasRenewal.check());
+          } catch {
+            return fail(
+              502,
+              "Canvas renewal could not be completed. The existing token was not revoked; check renewal status before retrying.",
+            );
+          }
+        }
+        if (action === "enable" || action === "disable") {
+          await deps.store.setValue(
+            CANVAS_RENEWAL_ENABLED,
+            action === "enable" ? "true" : "false",
+          );
+          await deps.store.addAudit(
+            "canvas-renewal",
+            action === "enable" ? "enabled" : "disabled",
+          );
+          await deps.settingsChanged();
+          return json(200, await deps.canvasRenewal.status());
+        }
+        return fail(400, "Choose check, enable or disable.");
+      }
+    }
     if (method === "POST" && route === "auth/logout-all") {
       const next = (await sessionVersion(deps.store)) + 1;
       await deps.store.setValue(SESSION_VERSION_KEY, String(next));
