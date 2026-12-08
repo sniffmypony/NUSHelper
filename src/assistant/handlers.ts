@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { QUIET } from "../telegram-quiet.js";
+import { emphasizeMarkdown, formattedMessage } from "../message-format.js";
 import { waitUntil } from "@vercel/functions";
 import type { Context, Telegraf } from "telegraf";
 import { CanvasAuthError, CanvasClient } from "../canvas/client.js";
@@ -142,8 +143,16 @@ export function telegramFor(ctx: Context): AssistantTelegram {
   const threadId = threadIdOf(ctx);
   const topic = threadId ? { message_thread_id: threadId } : undefined;
   return {
-    sendMessage: (chatId, text, extra) =>
-      api.sendMessage(chatId, text, topic ? { ...extra, ...topic } : extra),
+    sendMessage: (chatId, text, extra) => {
+      const { text: body, ...format } = formattedMessage(text);
+      return api.sendMessage(
+        chatId,
+        body,
+        format.entities?.length || topic
+          ? { ...extra, ...topic, ...format }
+          : extra,
+      );
+    },
     deleteMessage: (chatId, messageId) => api.deleteMessage(chatId, messageId),
     sendChatAction: (chatId, action) =>
       topic
@@ -198,7 +207,7 @@ export async function sendReply(
 
   if (format === "markdown") {
     const chunks = splitTelegramMessage(
-      protectCurrency(reply),
+      protectCurrency(emphasizeMarkdown(reply)),
       RICH_MESSAGE_CHUNK_SIZE,
     );
     for (const [index, chunk] of chunks.entries()) {

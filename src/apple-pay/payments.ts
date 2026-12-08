@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { formatCurrency } from "../expenditure.js";
+import { DateTime } from "luxon";
+import { SINGAPORE_TIME_ZONE } from "../dates.js";
 
 // Apple Pay payments sent by the owner's iPhone (a Shortcuts "Transaction"
 // automation). The phone sends the amount as text, e.g. "S$5.40" or "¥500";
@@ -119,6 +121,25 @@ export function describePayment(payment: {
     : "";
   const card = payment.card ? ` (${payment.card})` : "";
   return `${amount}${at}${card}`;
+}
+
+export function paymentFields(payment: {
+  amountCents: number | null;
+  amountText: string;
+  merchant: string;
+  card?: string;
+}): string[] {
+  return [
+    `Amount: ${payment.amountCents !== null ? formatCurrency(payment.amountCents) : payment.amountText}`,
+    ...(payment.merchant ? [`Paid to: ${payment.merchant}`] : []),
+    ...(payment.card ? [`Card: ${payment.card}`] : []),
+  ];
+}
+
+export function paymentTime(date: Date): string {
+  return DateTime.fromJSDate(date)
+    .setZone(SINGAPORE_TIME_ZONE)
+    .toFormat("d LLL yyyy, HH:mm");
 }
 
 // ---- The key the shortcut sends ------------------------------------------

@@ -1,5 +1,6 @@
 import { DateTime } from "luxon";
 import { SINGAPORE_TIME_ZONE } from "../dates.js";
+import { protectMarkdownCurrency } from "../message-format.js";
 
 // Leave headroom below Telegram's hard limit.
 const DEFAULT_CHUNK_SIZE = 4000;
@@ -75,7 +76,7 @@ export const RICH_MESSAGE_CHUNK_SIZE = 32_000;
 // render as maths. A fullwidth dollar sign looks the same and is not a
 // formula delimiter.
 export function protectCurrency(markdown: string): string {
-  return markdown.replace(/\bS\$(?=\d)/g, "S＄");
+  return protectMarkdownCurrency(markdown);
 }
 
 // For the plain-text fallback, where Markdown markers would show literally.

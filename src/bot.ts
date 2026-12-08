@@ -53,6 +53,7 @@ import {
 } from "./topics.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { QUIET } from "./telegram-quiet.js";
+import { emphasizeReplies } from "./message-format.js";
 import { splitTelegramMessage } from "./assistant/format.js";
 import { assistantStore } from "./assistant/store.js";
 import {
@@ -86,6 +87,7 @@ if (
 }
 
 export const bot = new Telegraf(telegramBotToken());
+bot.use(emphasizeReplies);
 
 // Gatekeeper for every command, message, edit, and callback. Other users are
 // ignored silently so the bot does not confirm its existence to strangers.

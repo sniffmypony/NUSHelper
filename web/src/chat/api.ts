@@ -9,6 +9,7 @@ export interface ChatCard {
   label: string;
   state: CardState;
   result?: string;
+  conflictWarning?: boolean;
 }
 
 export interface ChatMessage {

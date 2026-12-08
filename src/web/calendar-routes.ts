@@ -1,7 +1,7 @@
 import { isValidIsoDate } from "../dates.js";
 import { CALENDAR_REPEATS } from "../calendar/parser.js";
 import { parseExpenditureAmounts } from "../expenditure.js";
-import type { CalendarActions } from "./calendar-actions.js";
+import type { ActionResult, CalendarActions } from "./calendar-actions.js";
 import { rangeProblem } from "./calendar.js";
 
 // The calendar's API routes, called by the router after sign-in. Inputs are
@@ -22,9 +22,12 @@ function text(body: unknown, name: string): string {
 }
 
 const bad = (error: string): Response => ({ status: 400, body: { error } });
-const result = (outcome: { ok: boolean; message: string }): Response => ({
-  status: outcome.ok ? 200 : 422,
-  body: outcome.ok ? outcome : { error: outcome.message },
+const result = (outcome: ActionResult): Response => ({
+  status: outcome.ok || outcome.needsConfirmation ? 200 : 422,
+  body:
+    outcome.ok || outcome.needsConfirmation
+      ? outcome
+      : { error: outcome.message },
 });
 
 // "Planning, phase 2" -> quoted, as in a typed calendar line.
@@ -122,7 +125,13 @@ export async function calendarRoute(
         ddmmyyyy(date),
         ...(repeat ? [repeat] : []),
       ].join(", ");
-      return result(await actions.addEvent(line));
+      return result(
+        await actions.addEvent(
+          line,
+          false,
+          field(body, "allowConflicts") === true,
+        ),
+      );
     }
   }
 

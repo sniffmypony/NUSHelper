@@ -30,8 +30,8 @@ function eventLabel(line: string): string | null {
   );
   const end = DateTime.fromISO(event.endDateTime).setZone(SINGAPORE_TIME_ZONE);
   const when = event.allDay
-    ? `${start.toFormat("ccc d LLL yyyy")}, all day`
-    : `${start.toFormat("ccc d LLL yyyy, HH:mm")}–${end.toFormat("HH:mm")}`;
+    ? `${start.toFormat("d LLL yyyy")}, all day`
+    : `${start.toFormat("d LLL yyyy, HH:mm")}–${end.toFormat("HH:mm")}`;
   return `${event.title} — ${when}${event.repeat ? `, repeats ${event.repeat}` : ""}`;
 }
 

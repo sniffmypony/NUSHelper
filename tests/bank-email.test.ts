@@ -260,7 +260,7 @@ describe("a bank email arriving", () => {
     });
     expect(store.dayTotal).toBe(0);
     expect(send).toHaveBeenCalledWith(
-      "🧾 PayLah! Scan & Pay: S$0.80 to NATIONAL UNIVERSITY OF SINGAPORE\n25 Nov, 22:16\nCount it as spending?",
+      "PayLah Scan & Pay: $0.80\nPaid to: NATIONAL UNIVERSITY OF SINGAPORE\nTime: 25 Nov 2026, 22:16\nCount as spending?",
       {
         replyMarkup: {
           inline_keyboard: [
@@ -274,7 +274,7 @@ describe("a bank email arriving", () => {
       },
     );
     expect(await countPayment(store, 1, "123", NOW)).toBe(
-      "Counted: S$0.80 to NATIONAL UNIVERSITY OF SINGAPORE\nToday: S$0.80",
+      "Payment counted\nAmount: $0.80\nPaid to: NATIONAL UNIVERSITY OF SINGAPORE\nSpending date: 25 Nov 2026\nToday's total: $0.80",
     );
     expect(await countPayment(store, 1, "123", NOW)).toBe(
       "That payment was already handled.",
@@ -293,7 +293,7 @@ describe("a bank email arriving", () => {
       externalRef: "gmail:gmail-1",
     });
     expect(await countPayment(store, 1, "123", NOW)).toContain(
-      "Total for 15 Nov: S$927.40",
+      "Total for 15 Nov 2026: $927.40",
     );
   });
 
@@ -301,11 +301,11 @@ describe("a bank email arriving", () => {
     const { store, receive } = setup();
     await receive({});
     await receive({ id: "gmail-2", text: PAYLAH_PAYNOW });
-    expect(await askForSgd(store, 1, NOW)).toContain("Send the S$ amount");
+    expect(await askForSgd(store, 1, NOW)).toContain("Send the SGD amount");
     expect(await applySgdReply(store, 50, "123", NOW)).toBe(
-      "Counted SGD0.80 to NATIONAL UNIVERSITY OF SINGAPORE as S$0.50.\nToday: S$0.50",
+      "Payment counted\nPaid to: NATIONAL UNIVERSITY OF SINGAPORE\nOriginal amount: SGD0.80\nAmount counted: $0.50\nToday's total: $0.50",
     );
-    expect(await skipPayment(store, 2)).toContain("Skipped");
+    expect(await skipPayment(store, 2)).toContain("Payment skipped");
     expect(store.dayTotal).toBe(50);
   });
 
@@ -372,7 +372,7 @@ describe("a bank email arriving", () => {
       status: "awaiting_ok",
     });
     expect(send).toHaveBeenCalledWith(
-      expect.stringContaining("(Read by AI: check the amount.)"),
+      expect.stringContaining("Read by AI — please check the details."),
       expect.anything(),
     );
   });
@@ -409,7 +409,7 @@ describe("a bank email arriving", () => {
     });
     expect(send).toHaveBeenCalledWith(
       expect.stringContaining(
-        "How much was it in S$? Tap Edit amount, or Skip.",
+        "How much was paid in SGD? Tap Edit amount, or Skip.",
       ),
       expect.anything(),
     );

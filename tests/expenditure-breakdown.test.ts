@@ -64,16 +64,16 @@ describe("day-by-day breakdown", () => {
       ),
     ).toBe(
       [
-        "Expenditure from 2 November 2026 to 7 November 2026:",
+        "Expenditure from 2 Nov 2026 to 7 Nov 2026:",
         "",
-        "Mon 2 Nov: no entry",
-        "Tue 3 Nov: S$9.80",
-        "Wed 4 Nov: S$0.00 (nothing logged)",
-        "Thu 5 Nov: S$12.50",
-        "Fri 6 Nov: no entry",
-        "Sat 7 Nov: no entry",
+        "2 Nov 2026: no entry",
+        "3 Nov 2026: $9.80",
+        "4 Nov 2026: $0.00 (nothing logged)",
+        "5 Nov 2026: $12.50",
+        "6 Nov 2026: no entry",
+        "7 Nov 2026: no entry",
         "",
-        "Total: S$22.30",
+        "Total: $22.30",
         "Logged on 2 of 6 days.",
       ].join("\n"),
     );
@@ -85,7 +85,7 @@ describe("day-by-day breakdown", () => {
       { start: "2026-11-05", end: "2026-11-20" },
       "2026-11-06",
     );
-    expect(report).not.toContain("Sat 7 Nov");
+    expect(report).not.toContain("7 Nov 2026:");
     expect(report).toContain("Logged on 1 of 2 days.");
     expect(report).toContain("Later dates haven't happened yet.");
   });
@@ -97,7 +97,7 @@ describe("day-by-day breakdown", () => {
         { start: "2025-12-03", end: "2025-12-15" },
         "2026-11-09",
       ),
-    ).toBe("No expenditure is stored for 3 December 2025 to 15 December 2025.");
+    ).toBe("No expenditure is stored for 3 Dec 2025 to 15 Dec 2025.");
     expect(
       formatDailyBreakdown(
         [],

@@ -332,11 +332,12 @@ function DayPanel({
   });
 
   // Runs a change; success is a toast, a refusal stays next to the form.
-  const run = async (work: () => Promise<{ message?: string }>) => {
+  const run = async (work: () => Promise<{ message?: string } | null>) => {
     setBusy(true);
     setStatus(null);
     try {
       const result = await work();
+      if (!result) return false;
       show({ message: result.message ?? "Done", duration: 3500 });
       onChanged();
       return true;
@@ -729,12 +730,29 @@ function DayPanel({
               className="animate-fade space-y-2"
               onSubmit={(submit) => {
                 submit.preventDefault();
-                void run(() =>
-                  api<{ message: string }>("events", {
+                void run(async () => {
+                  const body = { date, ...event };
+                  const outcome = await api<{
+                    message: string;
+                    needsConfirmation?: boolean;
+                  }>("events", {
                     method: "POST",
-                    body: { date, ...event },
-                  }),
-                ).then(
+                    body,
+                  });
+                  if (!outcome.needsConfirmation) return outcome;
+                  const proceed = await confirm({
+                    title: "Overlapping calendar events",
+                    body: (
+                      <p className="whitespace-pre-line">{outcome.message}</p>
+                    ),
+                    confirmLabel: "Create anyway",
+                  });
+                  if (!proceed) return null;
+                  return api<{ message: string }>("events", {
+                    method: "POST",
+                    body: { ...body, allowConflicts: true },
+                  });
+                }).then(
                   (ok) =>
                     ok && setEvent((current) => ({ ...current, title: "" })),
                 );

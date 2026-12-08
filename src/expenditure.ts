@@ -68,12 +68,12 @@ export function looksLikeExpenditureAttempt(text: string): boolean {
 export function formatCurrency(cents: number): string {
   const dollars = Math.floor(cents / 100);
   const remainder = Math.abs(cents % 100);
-  return `S$${dollars.toLocaleString("en-SG")}.${String(remainder).padStart(2, "0")}`;
+  return `$${dollars.toLocaleString("en-SG")}.${String(remainder).padStart(2, "0")}`;
 }
 
 export function formatLongDate(date: string): string {
   return DateTime.fromISO(date, { zone: SINGAPORE_TIME_ZONE }).toFormat(
-    "d LLLL yyyy",
+    "d LLL yyyy",
   );
 }
 
@@ -149,7 +149,7 @@ function totalFor(days: ExpenditureDay[], start: string, end: string): number {
 
 function shortDate(date: string): string {
   return DateTime.fromISO(date, { zone: SINGAPORE_TIME_ZONE }).toFormat(
-    "d LLL",
+    "d LLL yyyy",
   );
 }
 
@@ -196,7 +196,7 @@ export function formatMonthlyReport(
   ];
 
   if (maximum === 0) {
-    lines.push("Highest-spend week: all recorded weeks were S$0.00.");
+    lines.push("Highest-spend week: all recorded weeks were $0.00.");
   } else {
     const highest = weeks.filter((week) => week.totalCents === maximum);
     lines.push(
@@ -281,7 +281,7 @@ export function breakdownRangeProblem(period: DatePeriod): string | null {
 
 function breakdownLine(date: string, day: ExpenditureDay | undefined): string {
   const label = DateTime.fromISO(date, { zone: SINGAPORE_TIME_ZONE }).toFormat(
-    "ccc d LLL",
+    "d LLL yyyy",
   );
   if (day?.status === "logged") {
     return `${label}: ${formatCurrency(day.totalCents)}`;

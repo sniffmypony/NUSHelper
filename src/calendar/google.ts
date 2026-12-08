@@ -30,6 +30,10 @@ function agendaEvent(
     id: data.id,
     title: data.summary?.trim() || "(Untitled event)",
     htmlLink: data.htmlLink ?? null,
+    ...(data.transparency === "transparent" ? { busy: false } : {}),
+    ...(data.recurringEventId
+      ? { recurringEventId: data.recurringEventId }
+      : {}),
   };
 
   if (data.start?.date && data.end?.date) {

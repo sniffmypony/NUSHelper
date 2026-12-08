@@ -7,7 +7,10 @@ import {
   rangeProblem,
   type CalendarSources,
 } from "../src/web/calendar.js";
-import type { CalendarActions } from "../src/web/calendar-actions.js";
+import type {
+  ActionResult,
+  CalendarActions,
+} from "../src/web/calendar-actions.js";
 import { calendarRoute } from "../src/web/calendar-routes.js";
 
 function sources(overrides: Partial<CalendarSources> = {}): CalendarSources {
@@ -246,7 +249,7 @@ describe("calendar routes", () => {
         ok: false,
         message: "already sent",
       })),
-      addEvent: vi.fn(async () => ok),
+      addEvent: vi.fn(async (): Promise<ActionResult> => ok),
       deleteEvent: vi.fn(async () => ok),
       linkReminder: vi.fn(async () => ok),
     } satisfies CalendarActions;
@@ -343,6 +346,41 @@ describe("calendar routes", () => {
     );
     expect(a.addEvent).toHaveBeenCalledWith(
       '14:00-16:30, "Planning, phase 2", 27-11-2026',
+      false,
+      false,
+    );
+    vi.mocked(a.addEvent).mockResolvedValueOnce({
+      ok: false,
+      needsConfirmation: true,
+      message: "Overlaps: Dinner",
+    });
+    expect(
+      await calendarRoute(
+        "POST",
+        "events",
+        { date: "2026-11-27", title: "Lab", start: "14:00", end: "15:00" },
+        a,
+      ),
+    ).toEqual({
+      status: 200,
+      body: { ok: false, needsConfirmation: true, message: "Overlaps: Dinner" },
+    });
+    await calendarRoute(
+      "POST",
+      "events",
+      {
+        date: "2026-11-27",
+        title: "Lab",
+        start: "14:00",
+        end: "15:00",
+        allowConflicts: true,
+      },
+      a,
+    );
+    expect(a.addEvent).toHaveBeenLastCalledWith(
+      "14:00-15:00, Lab, 27-11-2026",
+      false,
+      true,
     );
     await calendarRoute(
       "POST",
@@ -357,6 +395,8 @@ describe("calendar routes", () => {
     );
     expect(a.addEvent).toHaveBeenLastCalledWith(
       "all day, Mum's birthday, 19-08-2027, yearly",
+      false,
+      false,
     );
     expect(
       (

@@ -38,8 +38,8 @@ describe("calendar digest ranges", () => {
         },
       ]),
     ).toBe(
-      "• Wed 14 Oct, 18:00–19:00 — Tutorial\n" +
-        "• Thu 15 Oct, all day — Submission",
+      "• 14 Oct 2026, 18:00–19:00 — Tutorial\n" +
+        "• 15 Oct 2026, all day — Submission",
     );
   });
 });

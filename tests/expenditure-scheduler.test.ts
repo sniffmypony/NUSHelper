@@ -36,8 +36,8 @@ describe("expenditure schedule", () => {
       new Date("2026-10-31T15:30:00Z"),
     );
     expect(order).toEqual([
-      "No expenditure was logged for 30 October 2026; recorded S$0.00.",
-      "expenditure:",
+      "No spending logged\nDate: 30 Oct 2026\nDay total: $0.00\nRecorded automatically after no reply.",
+      "Daily spending — 31 Oct 2026\nAlready recorded: $0.00\nPayments counted: 0\nAny spending? Send the amounts.",
     ]);
     expect(result.prompt).toBe(true);
     expect(store.claimPrompt).toHaveBeenCalledWith(
@@ -63,7 +63,7 @@ describe("expenditure schedule", () => {
     );
     expect(applePay).toHaveBeenCalledWith("2026-10-31");
     expect(send).toHaveBeenCalledWith(
-      "expenditure: Recorded automatically today S$23.40 (3 payments). Anything else, like cash or online? Reply with the amounts, or tap That's all.",
+      "Daily spending — 31 Oct 2026\nAlready recorded: $23.40\nPayments counted: 3\nAny other spending? Send the amounts or tap That's all.",
       {
         chatId: "123",
         replyMarkup: {
@@ -75,7 +75,7 @@ describe("expenditure schedule", () => {
     );
   });
 
-  it("keeps the plain prompt on days without Apple Pay", async () => {
+  it("uses the structured prompt on days without Apple Pay", async () => {
     const store = fakeStore({ claimPrompt: vi.fn().mockResolvedValue(true) });
     const send = vi.fn(async () => {});
     await runExpenditureSchedule(
@@ -86,7 +86,10 @@ describe("expenditure schedule", () => {
       new Date("2026-10-31T15:30:00Z"),
       async () => ({ count: 0, cents: 0 }),
     );
-    expect(send).toHaveBeenCalledWith("expenditure:", { chatId: "123" });
+    expect(send).toHaveBeenCalledWith(
+      "Daily spending — 31 Oct 2026\nAlready recorded: $0.00\nPayments counted: 0\nAny spending? Send the amounts.",
+      { chatId: "123" },
+    );
   });
 
   it("says a day with no reply kept its Apple Pay total", async () => {
@@ -107,7 +110,7 @@ describe("expenditure schedule", () => {
       new Date("2026-10-31T15:30:00Z"),
     );
     expect(send).toHaveBeenCalledWith(
-      "No reply for 30 October 2026; recorded S$18.40 from Apple Pay.",
+      "Spending recorded automatically\nDate: 30 Oct 2026\nDay total: $18.40\nNo reply received; kept your recorded payments.",
       expect.objectContaining({ chatId: "123" }),
     );
   });
@@ -129,7 +132,10 @@ describe("expenditure schedule", () => {
       expect.any(Date),
       new Date("2026-10-31T23:00:00.000Z"),
     );
-    expect(send).toHaveBeenCalledWith("expenditure:", { chatId: "123" });
+    expect(send).toHaveBeenCalledWith(
+      "Daily spending — 31 Oct 2026\nAlready recorded: $0.00\nPayments counted: 0\nAny spending? Send the amounts.",
+      { chatId: "123" },
+    );
   });
 
   it("auto-zeroes at 7am and queues Sunday reports", async () => {

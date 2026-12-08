@@ -96,8 +96,8 @@ describe("expenditure reports", () => {
       ],
       { start: "2026-09-07", end: "2026-09-13" },
     );
-    expect(text).toContain("7 Sep – 13 Sep: S$12.50");
-    expect(text).toContain("September month-to-date: S$17.50");
+    expect(text).toContain("7 Sep 2026 – 13 Sep 2026: $12.50");
+    expect(text).toContain("September month-to-date: $17.50");
   });
 
   it("lists all tied highest-spend clipped weeks and coverage", () => {
@@ -110,9 +110,9 @@ describe("expenditure reports", () => {
       false,
       true,
     );
-    expect(text).toContain("Total: S$20.00");
+    expect(text).toContain("Total: $20.00");
     expect(text).toContain(
-      "Highest-spend weeks: 1 Feb – 1 Feb, 2 Feb – 8 Feb (S$10.00)",
+      "Highest-spend weeks: 1 Feb 2026 – 1 Feb 2026, 2 Feb 2026 – 8 Feb 2026 ($10.00)",
     );
     expect(text).toContain("2/28 days stored");
   });

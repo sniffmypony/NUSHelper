@@ -1,11 +1,13 @@
 import { DateTime } from "luxon";
 import { SINGAPORE_TIME_ZONE, todayInSingapore } from "../dates.js";
-import { formatCurrency } from "../expenditure.js";
+import { formatCurrency, formatLongDate } from "../expenditure.js";
 import type { SendTelegramMessageOptions } from "../telegram.js";
 import {
   cleanField,
   describePayment,
   parseApplePayAmount,
+  paymentFields,
+  paymentTime,
 } from "./payments.js";
 import type { ApplePayPayment, ApplePayStore } from "./store.js";
 
@@ -105,19 +107,33 @@ export async function receivePayment(
   );
 
   const what = describePayment(payment);
+  const fieldsText = paymentFields(payment);
+  const notification = [
+    `Apple Pay: ${fieldsText[0].replace(/^Amount: /, "")}`,
+    ...fieldsText.slice(1),
+    `Time: ${paymentTime(now)}`,
+  ];
   // The payment is saved either way; a failed Telegram message only means
   // no Undo button this time (the website has one too).
   try {
     if (dayTotalCents !== null) {
       await send(
-        `💳 Apple Pay: ${what}\nToday: ${formatCurrency(dayTotalCents)}`,
+        [
+          ...notification,
+          "Status: Counted as spending",
+          `Today's total: ${formatCurrency(dayTotalCents)}`,
+        ].join("\n"),
         {
           replyMarkup: undoKeyboard(payment.id),
         },
       );
     } else {
       await send(
-        `💳 Apple Pay: ${what}\nHow much was that in S$? Send the amount (e.g. 12.40) in the next 30 minutes, or tap a button.`,
+        [
+          ...notification,
+          "Status: Awaiting SGD amount",
+          "How much was paid in SGD? Send the amount within 30 minutes, or tap a button.",
+        ].join("\n"),
         { replyMarkup: sgdKeyboard(payment.id) },
       );
     }
@@ -143,11 +159,15 @@ export async function undoPayment(
   store: ApplePayStore,
   id: number,
   ownerId: string,
-  now = new Date(),
 ): Promise<string> {
   const result = await store.undo(id, ownerId);
   if (!result) return "That payment was already undone.";
-  return `Undone: ${describePayment(result.payment)}\n${dayLine(result.payment.spendDate, result.dayTotalCents, todayInSingapore(now))}`;
+  return [
+    "Payment undone",
+    ...paymentFields(result.payment),
+    `Spending date: ${formatLongDate(result.payment.spendDate)}`,
+    `Updated day total: ${formatCurrency(result.dayTotalCents)}`,
+  ].join("\n");
 }
 
 export async function skipPayment(
@@ -156,7 +176,11 @@ export async function skipPayment(
 ): Promise<string> {
   const payment = await store.skip(id);
   return payment
-    ? `Skipped: ${describePayment(payment)} isn't counted.`
+    ? [
+        "Payment skipped",
+        ...paymentFields(payment),
+        "Status: Not counted as spending",
+      ].join("\n")
     : "That payment was already handled.";
 }
 
@@ -170,7 +194,11 @@ export async function askForSgd(
     new Date(now.getTime() + SGD_REPLY_WINDOW_MS),
   );
   return payment
-    ? `Send the S$ amount for ${describePayment(payment)} in the next 30 minutes.`
+    ? [
+        "Edit payment amount",
+        ...paymentFields(payment),
+        "Send the SGD amount within 30 minutes.",
+      ].join("\n")
     : "That payment was already handled.";
 }
 
@@ -187,10 +215,17 @@ export async function applySgdReply(
   if (!waiting) return null;
   const result = await store.convert(waiting.id, cents, ownerId);
   if (!result) return null;
-  const where = waiting.merchant
-    ? ` ${waiting.source === "email" ? "to" : "at"} ${waiting.merchant}`
-    : "";
-  return `Counted ${waiting.amountText}${where} as ${formatCurrency(cents)}.\n${dayLine(result.payment.spendDate, result.dayTotalCents, todayInSingapore(now))}`;
+  return [
+    "Payment counted",
+    ...(waiting.merchant ? [`Paid to: ${waiting.merchant}`] : []),
+    `Original amount: ${waiting.amountText}`,
+    `Amount counted: ${formatCurrency(cents)}`,
+    dayLine(
+      result.payment.spendDate,
+      result.dayTotalCents,
+      todayInSingapore(now),
+    ),
+  ].join("\n");
 }
 
 // "Count it" on a bank payment that was waiting for an answer.
@@ -202,7 +237,16 @@ export async function countPayment(
 ): Promise<string> {
   const result = await store.confirm(id, ownerId);
   if (!result) return "That payment was already handled.";
-  return `Counted: ${describePayment(result.payment)}\n${dayLine(result.payment.spendDate, result.dayTotalCents, todayInSingapore(now))}`;
+  return [
+    "Payment counted",
+    ...paymentFields(result.payment),
+    `Spending date: ${formatLongDate(result.payment.spendDate)}`,
+    dayLine(
+      result.payment.spendDate,
+      result.dayTotalCents,
+      todayInSingapore(now),
+    ),
+  ].join("\n");
 }
 
 // "Today: S$23.40", or "Total for 15 Nov: S$927.40" for an earlier day.
@@ -213,8 +257,8 @@ export function dayLine(
 ): string {
   const label =
     spendDate === today
-      ? "Today"
-      : `Total for ${DateTime.fromISO(spendDate, { zone: SINGAPORE_TIME_ZONE }).toFormat("d LLL")}`;
+      ? "Today's total"
+      : `Total for ${formatLongDate(spendDate)}`;
   return `${label}: ${formatCurrency(cents)}`;
 }
 
@@ -222,21 +266,29 @@ export function dayLine(
 // automatically that day (Apple Pay, or bank emails you counted): only the
 // rest needs answering. Bank payments still waiting for an answer are
 // mentioned too.
-export function nightlyPrompt(summary: {
-  count: number;
-  cents: number;
-  waiting?: number;
-}): string {
+export function nightlyPrompt(
+  summary: {
+    count: number;
+    cents: number;
+    waiting?: number;
+  },
+  spendDate = todayInSingapore(),
+): string {
   const lines = [
-    summary.count > 0
-      ? `expenditure: Recorded automatically today ${formatCurrency(summary.cents)} (${summary.count} payment${summary.count === 1 ? "" : "s"}). Anything else, like cash or online? Reply with the amounts, or tap That's all.`
-      : "expenditure:",
+    `Daily spending — ${formatLongDate(spendDate)}`,
+    `Already recorded: ${formatCurrency(summary.cents)}`,
+    `Payments counted: ${summary.count}`,
   ];
   if (summary.waiting) {
     lines.push(
-      `(${summary.waiting} bank payment${summary.waiting === 1 ? " is" : "s are"} still waiting for Count it or Skip above.)`,
+      `Awaiting your decision: ${summary.waiting} payment${summary.waiting === 1 ? "" : "s"}`,
     );
   }
+  lines.push(
+    summary.count > 0
+      ? "Any other spending? Send the amounts or tap That's all."
+      : "Any spending? Send the amounts.",
+  );
   return lines.join("\n");
 }
 

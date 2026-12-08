@@ -13,12 +13,19 @@ type Base = { label: string; state: CardState; result?: string };
 export type ChatCard =
   | (Base & { type: "delete"; kind: DeletableKind; id: number })
   | (Base & { type: "undo"; kind: DeletableKind; id: number })
-  | (Base & { type: "calendar-create"; line: string })
+  | (Base & {
+      type: "calendar-create";
+      line: string;
+      conflictWarning?: boolean;
+    })
   | (Base & { type: "calendar-delete"; eventId: string });
 
 export interface CardExecutors {
   performDelete(kind: DeletableKind, id: number): Promise<string>;
-  addCalendarEvent(line: string): Promise<{ ok: boolean; message: string }>;
+  addCalendarEvent(
+    line: string,
+    allowConflicts?: boolean,
+  ): Promise<{ ok: boolean; message: string; needsConfirmation?: boolean }>;
   deleteCalendarEvent(
     eventId: string,
   ): Promise<{ ok: boolean; message: string }>;
@@ -86,7 +93,17 @@ export async function applyCard(
           result: `Undone. ${await run.performDelete(card.kind, card.id)}`,
         };
       case "calendar-create": {
-        const outcome = await run.addCalendarEvent(card.line);
+        const outcome = await run.addCalendarEvent(
+          card.line,
+          card.conflictWarning === true,
+        );
+        if (outcome.needsConfirmation)
+          return {
+            ...card,
+            state: "pending",
+            conflictWarning: true,
+            result: outcome.message,
+          };
         return {
           ...card,
           state: outcome.ok ? "done" : "failed",

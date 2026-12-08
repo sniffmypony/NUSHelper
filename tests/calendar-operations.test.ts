@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FIXED_TIME_ZONE } from "../src/calendar/config.js";
 import { CalendarOperations } from "../src/calendar/operations.js";
 import type { ParsedCalendarEvent } from "../src/calendar/parser.js";
 import type {
   CalendarEventMapping,
+  CalendarAgendaEvent,
   CalendarGateway,
   CalendarStore,
   NewPendingCalendarEvent,
@@ -141,13 +142,14 @@ class MemoryStore implements CalendarStore {
 }
 
 class MemoryGateway implements CalendarGateway {
+  agenda: CalendarAgendaEvent[] = [];
   events = new Map<string, StoredGoogleEvent>();
   createCount = 0;
   updateCount = 0;
   deleteCount = 0;
   async checkReadable() {}
   async listRange() {
-    return [];
+    return this.agenda;
   }
   async get(eventId: string) {
     return this.events.get(eventId) ?? null;
@@ -185,6 +187,118 @@ function setup() {
 }
 
 describe("calendar confirmation operations", () => {
+  const clash: CalendarAgendaEvent = {
+    id: "meeting",
+    title: "Existing meeting",
+    htmlLink: null,
+    allDay: false,
+    startDateTime: "2026-08-22T13:00:00+08:00",
+    endDateTime: "2026-08-22T14:00:00+08:00",
+  };
+
+  it("checks on confirmation and creates nothing until the clash is explicitly accepted", async () => {
+    const { store, gateway, operations } = setup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      10,
+      0,
+      draft(),
+      null,
+    );
+    // A clash that appeared after the original preview must still be caught.
+    gateway.agenda = [clash];
+    const result = await operations.confirmCreate(pending.operationId, OWNER);
+    expect(result).toMatchObject({
+      status: "conflict",
+      operationId: pending.operationId,
+    });
+    expect(gateway.createCount).toBe(0);
+    expect(store.pending.get(pending.operationId)?.status).toBe("pending");
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER, true),
+    ).toMatchObject({ status: "created" });
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER, true),
+    ).toMatchObject({ status: "already-completed" });
+    expect(gateway.createCount).toBe(1);
+  });
+
+  it("allows cancellation after a clash without saving anything", async () => {
+    const { gateway, operations } = setup();
+    gateway.agenda = [clash];
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      10,
+      0,
+      draft(),
+      null,
+    );
+    await operations.confirmCreate(pending.operationId, OWNER);
+    expect(await operations.cancel(pending.operationId, OWNER)).toBe(
+      "cancelled",
+    );
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER, true),
+    ).toMatchObject({ status: "invalid" });
+    expect(gateway.createCount).toBe(0);
+  });
+
+  it("checks updates, excludes the event itself, and requires consent for another clash", async () => {
+    const { gateway, operations } = setup();
+    const first = await operations.stageEvent(
+      OWNER,
+      "123",
+      10,
+      0,
+      draft(),
+      null,
+    );
+    const created = await operations.confirmCreate(first.operationId, OWNER);
+    if (created.status !== "created") throw new Error("Expected creation");
+    gateway.agenda = [{ ...clash, id: created.mapping.googleEventId }, clash];
+    const edit = await operations.stageEvent(
+      OWNER,
+      "123",
+      10,
+      0,
+      draft("Updated"),
+      created.mapping,
+    );
+    expect(
+      await operations.confirmUpdate(edit.operationId, OWNER),
+    ).toMatchObject({ status: "conflict" });
+    expect(gateway.updateCount).toBe(0);
+    expect(
+      await operations.confirmUpdate(edit.operationId, OWNER, true),
+    ).toMatchObject({ status: "updated" });
+    expect(gateway.updateCount).toBe(1);
+  });
+
+  it("does not silently create when the calendar cannot be checked, and permits a retry", async () => {
+    const { store, gateway, operations } = setup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      10,
+      0,
+      draft(),
+      null,
+    );
+    const list = vi
+      .spyOn(gateway, "listRange")
+      .mockRejectedValueOnce(new Error("Unavailable"));
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Unavailable");
+    expect(gateway.createCount).toBe(0);
+    expect(store.pending.get(pending.operationId)?.status).toBe("pending");
+    list.mockRestore();
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "created" });
+  });
   it("does not call Google before explicit confirmation", async () => {
     const subject = setup();
     await subject.operations.stageEvent(OWNER, "123", 10, 0, draft(), null);

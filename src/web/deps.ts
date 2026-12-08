@@ -178,7 +178,8 @@ export const webDependencies: WebDependencies = {
     cards: {
       performDelete: (kind, id) => performDelete(kind, id, telegramOwnerId()),
       // The assistant's proposals, confirmed on a card.
-      addCalendarEvent: (line) => calendarActions.addEvent(line, true),
+      addCalendarEvent: (line, allowConflicts) =>
+        calendarActions.addEvent(line, true, allowConflicts),
       deleteCalendarEvent: (eventId) =>
         calendarActions.deleteEvent(eventId, true),
     },

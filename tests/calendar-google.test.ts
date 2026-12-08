@@ -38,6 +38,31 @@ function gateway() {
 }
 
 describe("Google Calendar gateway", () => {
+  it("preserves free/busy and recurring series identity for clash checks", async () => {
+    const subject = gateway();
+    subject.events.list.mockResolvedValue({
+      data: {
+        items: [
+          {
+            id: "birthday",
+            summary: "Birthday",
+            transparency: "transparent",
+            recurringEventId: "birthdays",
+            start: { date: "2026-12-09" },
+            end: { date: "2026-12-10" },
+          },
+        ],
+      },
+    });
+    expect(
+      await subject.gateway.listRange(
+        "2026-12-09T00:00:00+08:00",
+        "2026-12-10T00:00:00+08:00",
+      ),
+    ).toMatchObject([
+      { id: "birthday", busy: false, recurringEventId: "birthdays" },
+    ]);
+  });
   it("performs the startup read check on only the fixed calendar", async () => {
     const subject = gateway();
     await subject.gateway.checkReadable();
