@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { sql } from "drizzle-orm";
-import { DB_OPTIONS } from "../src/db/client.js";
 
 // Run only against an isolated staging Supabase transaction-pooler endpoint.
 // Do not point TEST_POOLER_DATABASE_URL at production.
@@ -10,7 +9,11 @@ const poolerUrl = process.env.TEST_POOLER_DATABASE_URL;
 
 describe.skipIf(!poolerUrl)("Supabase transaction pooler smoke test", () => {
   it("supports concurrent Drizzle reads and transactional rollback", async () => {
-    const client = postgres(poolerUrl!, DB_OPTIONS);
+    const client = postgres(poolerUrl!, {
+      prepare: false,
+      max: 10,
+      idle_timeout: 20,
+    });
     const db = drizzle(client);
     try {
       const results = await Promise.all(
