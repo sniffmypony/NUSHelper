@@ -159,20 +159,23 @@ describe("the assistant's Google sign-in on the website", () => {
         );
       }
       const message = JSON.parse(String(init?.body));
-      if (!("id" in message)) return new Response(null, { status: 202 });
-      const result =
-        message.method === "initialize"
-          ? { protocolVersion: "2025-06-18" }
-          : {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    events: [{ summary: "Secret meeting" }, {}],
-                  }),
-                },
-              ],
-            };
+      if (
+        message.method !== "tools/call" ||
+        message.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !==
+          "2026-07-28"
+      )
+        return new Response("Unsupported stateful request", { status: 400 });
+      const result = {
+        resultType: "complete",
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              events: [{ summary: "Secret meeting" }, {}],
+            }),
+          },
+        ],
+      };
       return new Response(
         JSON.stringify({ jsonrpc: "2.0", id: message.id, result }),
         {
@@ -182,6 +185,9 @@ describe("the assistant's Google sign-in on the website", () => {
     });
     const { access } = setup(server);
     expect(await access.check()).toEqual({ count: 2 });
+    expect(
+      server.mock.calls.filter(([url]) => !String(url).includes("oauth2")),
+    ).toHaveLength(1);
     const call = server.mock.calls
       .filter(([url]) => !String(url).includes("oauth2"))
       .map(([, init]) => JSON.parse(String(init?.body ?? "{}")))

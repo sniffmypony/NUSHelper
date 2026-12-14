@@ -102,11 +102,6 @@ const notFound = (error: unknown) =>
   error instanceof CalendarMcpError &&
   (error.status === 404 || /not ?found|404|deleted/i.test(error.message));
 
-// Looking up an event: a refusal from the tool itself (no HTTP error, so not
-// a sign-in or network problem) means there is no such event.
-const missing = (error: unknown) =>
-  notFound(error) || (error instanceof CalendarMcpError && error.fromTool);
-
 export class McpCalendarGateway implements CalendarGateway {
   constructor(
     private readonly accessToken: () => Promise<string>,
@@ -157,7 +152,7 @@ export class McpCalendarGateway implements CalendarGateway {
       const json = (await this.call("get_event", { eventId })) as Json | null;
       return agendaEvent(json?.event ?? json);
     } catch (error) {
-      if (missing(error)) return null;
+      if (notFound(error)) return null;
       throw error;
     }
   }
@@ -166,7 +161,7 @@ export class McpCalendarGateway implements CalendarGateway {
     try {
       return storedEvent(await this.call("get_event", { eventId }));
     } catch (error) {
-      if (missing(error)) return null;
+      if (notFound(error)) return null;
       throw error;
     }
   }

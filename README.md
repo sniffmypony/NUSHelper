@@ -253,6 +253,8 @@ From 1 February 2027, Google's terms require AI tools to reach Google Calendar t
 
 Once connected, the assistant lists, adds and deletes events through the MCP server: its Create and Delete buttons on Telegram, and its Confirm cards in Chat. Events you type yourself, the Calendar page and the scheduled jobs keep the service account. Without the connection the assistant keeps the service account until 1 February 2027; after that its calendar tools ask you to connect.
 
+The MCP client uses Google's stateless HTTP protocol (`2026-07-28`), with client metadata on each request. It does not send an `initialize` handshake or automatically retry writes. If Google requires its own additional approval form, the action stops with an explanation: NUSHelper does not yet display those forms or approve them automatically. Permission and approval failures stop the operation, including its clash check; they are never treated as missing events. See [Google's transport and approval documentation](https://developers.google.com/workspace/guides/mcp-elicitation).
+
 ### 7. Optional: Canvas
 
 **Automatic token renewal (NUS):** enabled by default when a working token and `https://canvas.nus.edu.sg` are configured. The existing 7:30am Singapore daily Canvas job creates a 30-day replacement on its first check, verifies the account and course-read access, and only then switches the encrypted website Settings override. Later checks renew when seven days remain. The first managed token is created on the deployed server so it can be saved securely; no key is copied into Git or returned to the browser. Website Settings continue to take precedence over Vercel variables.

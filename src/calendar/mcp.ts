@@ -1,10 +1,10 @@
-// A minimal client for Google's Calendar MCP server: the JSON-RPC handshake
-// over Streamable HTTP, then one tool call. Replies may come as JSON or as
-// a server-sent event stream; both are read. Signed in as the owner (see
-// google-oauth.ts); errors never include the access token.
+// Google's Workspace servers use stateless HTTP, not initialize sessions.
+// Each call carries its protocol/client metadata. Replies may be JSON or SSE.
+// https://developers.google.com/workspace/guides/mcp-elicitation
+// Signed in as the owner (google-oauth.ts); never expose upstream error bodies.
 
 export const CALENDAR_MCP_URL = "https://calendarmcp.googleapis.com/mcp/v1";
-const PROTOCOL_VERSION = "2025-06-18";
+const PROTOCOL_VERSION = "2026-07-28";
 
 type Fetch = typeof fetch;
 
@@ -12,6 +12,8 @@ export interface ToolResult {
   content?: Array<{ type: string; text?: string }>;
   structuredContent?: unknown;
   isError?: boolean;
+  resultType?: "complete" | "input_required";
+  _meta?: Record<string, unknown>;
 }
 
 export class CalendarMcpError extends Error {
@@ -29,7 +31,79 @@ export class CalendarMcpError extends Error {
 interface JsonRpcMessage {
   id?: number | string;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
+}
+
+function refusal(
+  name: string,
+  status: number | undefined,
+  error: unknown,
+  fromTool = false,
+): CalendarMcpError {
+  // Inspect errors only to select a fixed explanation. Never echo their text:
+  // providers can include credentials, request arguments or personal data.
+  const info = (error ?? {}) as {
+    code?: number;
+    status?: string;
+    message?: string;
+    details?: Array<{ reason?: string }>;
+  };
+  const message = typeof info.message === "string" ? info.message : "";
+  const reason = Array.isArray(info.details)
+    ? info.details.map((detail) => detail?.reason).join(" ")
+    : "";
+  if (
+    info.code === -32021 ||
+    /MissingRequiredClientCapability/.test(reason) ||
+    /requires user confirmation|form elicitation/i.test(message)
+  ) {
+    return new CalendarMcpError(
+      "Google requires an additional approval for this calendar action, which NUSHelper cannot display yet. The action was not executed.",
+      status,
+      fromTool,
+    );
+  }
+  if (/UserDeniedAction/.test(reason) || /user declined/i.test(message))
+    return new CalendarMcpError(
+      "The Google Calendar action was cancelled because approval was declined.",
+      status,
+      fromTool,
+    );
+  if (/AdminPolicyBlock/.test(reason) || /administrator.*block/i.test(message))
+    return new CalendarMcpError(
+      "A Google administrator policy blocked this calendar action.",
+      status,
+      fromTool,
+    );
+  if (status === 401 || info.status === "UNAUTHENTICATED")
+    return new CalendarMcpError(
+      "Google refused the assistant's sign-in. Connect Google again in Settings.",
+      401,
+      fromTool,
+    );
+  if (status === 403 || info.status === "PERMISSION_DENIED")
+    return new CalendarMcpError(
+      "Google denied permission for this calendar action. Check the connected account's calendar access.",
+      403,
+      fromTool,
+    );
+  if (
+    status === 404 ||
+    info.status === "NOT_FOUND" ||
+    /\bnot[ _]?found\b|\bdoes not exist\b/i.test(message)
+  )
+    return new CalendarMcpError(
+      "Google Calendar couldn't do that: Not found.",
+      404,
+      fromTool,
+    );
+  return new CalendarMcpError(
+    status === 429 || (status !== undefined && status >= 500)
+      ? "Google Calendar is temporarily unavailable. Please try again later."
+      : `Google Calendar rejected ${name}${status ? ` (HTTP ${status})` : ""}. The action could not be confirmed.`,
+    status,
+    fromTool,
+  );
 }
 
 // The JSON-RPC reply with this id, from a JSON body or an SSE stream.
@@ -74,77 +148,72 @@ export async function callCalendarTool(
   accessToken: string,
   fetchImpl: Fetch = fetch,
 ): Promise<ToolResult> {
-  let session: string | null = null;
-  let version = PROTOCOL_VERSION;
-
-  const post = async (message: object): Promise<Response> => {
-    try {
-      return await fetchImpl(CALENDAR_MCP_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          "MCP-Protocol-Version": version,
-          ...(session ? { "Mcp-Session-Id": session } : {}),
+  // One request only, including for writes: never replay a failed/uncertain POST.
+  let response: Response;
+  let body: string;
+  try {
+    response = await fetchImpl(CALENDAR_MCP_URL, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": PROTOCOL_VERSION,
+        "Accept-Language": "en-SG, en;q=0.9",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: args,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientInfo": {
+              name: "nushelper",
+              version: "1",
+            },
+            // Telegram's local Create button is not Google's approval form.
+            // Don't claim support or silently approve a server challenge.
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
         },
-        body: JSON.stringify(message),
-        signal: AbortSignal.timeout(20_000),
-      });
-    } catch {
-      throw new CalendarMcpError("Couldn't reach Google Calendar.");
-    }
-  };
-
-  const request = async (id: number, method: string, params: object) => {
-    const response = await post({ jsonrpc: "2.0", id, method, params });
-    if (response.status === 401 || response.status === 403) {
-      throw new CalendarMcpError(
-        "Google refused the assistant's sign-in. Connect Google again in Settings.",
-        response.status,
-      );
-    }
-    if (!response.ok) {
-      throw new CalendarMcpError(
-        `Google Calendar answered HTTP ${response.status}.`,
-        response.status,
-      );
-    }
-    session = response.headers.get("mcp-session-id") ?? session;
-    const reply = readReply(
-      await response.text(),
-      response.headers.get("content-type") ?? "",
-      id,
-    );
-    if (!reply) throw new CalendarMcpError("Google Calendar sent no reply.");
-    if (reply.error) {
-      throw new CalendarMcpError(
-        `Google Calendar refused: ${reply.error.message ?? `error ${reply.error.code}`}.`,
-        undefined,
-        true,
-      );
-    }
-    return reply.result;
-  };
-
-  const init = (await request(1, "initialize", {
-    protocolVersion: PROTOCOL_VERSION,
-    capabilities: {},
-    clientInfo: { name: "nushelper", version: "1" },
-  })) as { protocolVersion?: string } | undefined;
-  if (typeof init?.protocolVersion === "string") version = init.protocolVersion;
-  // A notification: no reply expected (202 Accepted).
-  await post({ jsonrpc: "2.0", method: "notifications/initialized" });
-
-  const result = (await request(2, "tools/call", {
-    name,
-    arguments: args,
-  })) as ToolResult;
-  if (result?.isError) {
-    const text = result.content?.find((part) => part.text)?.text ?? "";
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    body = await response.text();
+  } catch {
     throw new CalendarMcpError(
-      `Google Calendar couldn't do that${text ? `: ${text.slice(0, 200)}` : "."}`,
+      "Couldn't reach Google Calendar. The action's outcome could not be confirmed.",
+    );
+  }
+  const reply = readReply(body, response.headers.get("content-type") ?? "", 2);
+  if (!response.ok || reply?.error) {
+    let error: unknown = reply?.error;
+    if (!error) {
+      try {
+        error = (JSON.parse(body) as { error?: unknown })?.error;
+      } catch {
+        // HTTP errors need not contain JSON. The body is never exposed.
+      }
+    }
+    throw refusal(name, response.ok ? undefined : response.status, error);
+  }
+  if (!reply || !reply.result || typeof reply.result !== "object")
+    throw new CalendarMcpError("Google Calendar sent no usable reply.");
+  const result = reply.result as ToolResult;
+  if (result.resultType === "input_required") {
+    throw refusal(name, undefined, { code: -32021 });
+  }
+  if (result.isError) {
+    throw refusal(
+      name,
       undefined,
+      result._meta?.["google.com/error"] ?? {
+        message: result.content?.find((part) => part.text)?.text ?? "",
+      },
       true,
     );
   }
