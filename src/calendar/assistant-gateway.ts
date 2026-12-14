@@ -31,14 +31,23 @@ export function assistantUsesMcp(): boolean {
 
 export async function assistantCalendarGateway(
   now = new Date(),
+  operationId?: string,
 ): Promise<McpCalendarGateway | GoogleCalendarGateway> {
   if (assistantUsesMcp()) {
-    return new McpCalendarGateway(() =>
-      googleAccessToken({
-        clientId: optionalEnv("GOOGLE_OAUTH_CLIENT_ID")!,
-        clientSecret: optionalEnv("GOOGLE_OAUTH_CLIENT_SECRET")!,
-        refreshToken: optionalEnv("GOOGLE_OAUTH_REFRESH_TOKEN")!,
-      }),
+    return new McpCalendarGateway(
+      () =>
+        googleAccessToken({
+          clientId: optionalEnv("GOOGLE_OAUTH_CLIENT_ID")!,
+          clientSecret: optionalEnv("GOOGLE_OAUTH_CLIENT_SECRET")!,
+          refreshToken: optionalEnv("GOOGLE_OAUTH_REFRESH_TOKEN")!,
+        }),
+      undefined,
+      async (name, args) => {
+        // Constructing a gateway does not need database access; only an
+        // actual request loads the durable approval service.
+        const { calendarApprovals } = await import("./approval-runtime.js");
+        return calendarApprovals.call(name, args, operationId);
+      },
     );
   }
   if (now >= MCP_REQUIRED_FROM) throw new AssistantCalendarOff();

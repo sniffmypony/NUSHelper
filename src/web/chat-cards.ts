@@ -1,4 +1,5 @@
 import type { DeletableKind } from "../assistant/bot-tools.js";
+import { CalendarApprovalRequired } from "../calendar/mcp.js";
 
 // The website's version of the bot's Telegram buttons. When the assistant
 // wants to delete something or add a Google Calendar event, it only adds a
@@ -6,9 +7,15 @@ import type { DeletableKind } from "../assistant/bot-tools.js";
 // it added get an Undo card. Cards are stored with the message, so what a
 // press does always comes from the server, never from the browser.
 
-export type CardState = "pending" | "done" | "cancelled" | "failed";
+export type CardState =
+  "pending" | "done" | "cancelled" | "failed" | "approval";
 
-type Base = { label: string; state: CardState; result?: string };
+type Base = {
+  label: string;
+  state: CardState;
+  result?: string;
+  approvalRead?: boolean;
+};
 
 export type ChatCard =
   | (Base & { type: "delete"; kind: DeletableKind; id: number })
@@ -39,7 +46,7 @@ export class CardError extends Error {
 }
 
 const KINDS = new Set(["todo", "task", "rem", "rep"]);
-const STATES = new Set(["pending", "done", "cancelled", "failed"]);
+const STATES = new Set(["pending", "done", "cancelled", "failed", "approval"]);
 
 // Cards read back from the database; anything malformed is dropped.
 export function parseCards(value: unknown): ChatCard[] {
@@ -47,6 +54,8 @@ export function parseCards(value: unknown): ChatCard[] {
   return value.filter((card): card is ChatCard => {
     if (!card || typeof card !== "object") return false;
     const c = card as Record<string, unknown>;
+    if (c.approvalRead !== undefined && typeof c.approvalRead !== "boolean")
+      return false;
     if (typeof c.label !== "string" || !STATES.has(c.state as string)) {
       return false;
     }
@@ -71,6 +80,10 @@ export async function applyCard(
   action: "confirm" | "cancel",
   run: CardExecutors,
 ): Promise<ChatCard> {
+  if (card.state === "approval" && !card.approvalRead)
+    throw new CardError(
+      "Review this action in Settings → Assistant's calendar access. It cannot be submitted again here.",
+    );
   if (card.state === "done" || card.state === "cancelled") {
     throw new CardError("That was already done.");
   }
@@ -120,6 +133,13 @@ export async function applyCard(
       }
     }
   } catch (error) {
+    if (error instanceof CalendarApprovalRequired)
+      return {
+        ...card,
+        state: "approval",
+        approvalRead: error.readOnly,
+        result: error.message,
+      };
     const type = error instanceof Error ? error.name : typeof error;
     console.error(`Chat card failed (${type})`);
     return { ...card, state: "failed", result: "That didn't work. Try again." };

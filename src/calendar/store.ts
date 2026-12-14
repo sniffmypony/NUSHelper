@@ -99,6 +99,7 @@ export class DrizzleCalendarStore implements CalendarStore {
     operationId: string,
     ownerId: string,
     now: Date,
+    unexecutedCreate = false,
   ): Promise<void> {
     await db
       .update(calendarPendingEvents)
@@ -107,7 +108,15 @@ export class DrizzleCalendarStore implements CalendarStore {
         and(
           eq(calendarPendingEvents.operationId, operationId),
           eq(calendarPendingEvents.ownerId, ownerId),
-          eq(calendarPendingEvents.status, "processing"),
+          or(
+            eq(calendarPendingEvents.status, "processing"),
+            unexecutedCreate
+              ? and(
+                  eq(calendarPendingEvents.status, "failed"),
+                  eq(calendarPendingEvents.kind, "create"),
+                )
+              : undefined,
+          ),
           gt(calendarPendingEvents.expiresAt, now),
         ),
       );

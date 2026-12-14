@@ -108,15 +108,22 @@ export class McpCalendarGateway implements CalendarGateway {
   constructor(
     private readonly accessToken: () => Promise<string>,
     private readonly fetchImpl: Fetch = fetch,
+    private readonly callTool?: (
+      name: string,
+      args: Json,
+    ) => Promise<ToolResult>,
   ) {}
 
   private async call(name: string, args: Json): Promise<unknown> {
-    const result = await callCalendarTool(
-      name,
-      { calendarId: calendarId(), ...args },
-      await this.accessToken(),
-      this.fetchImpl,
-    );
+    const parameters = { calendarId: calendarId(), ...args };
+    const result = this.callTool
+      ? await this.callTool(name, parameters)
+      : await callCalendarTool(
+          name,
+          parameters,
+          await this.accessToken(),
+          this.fetchImpl,
+        );
     return replyJson(result);
   }
 

@@ -11,6 +11,7 @@ import {
 import { ApplePayCard } from "../components/ApplePayCard";
 import { BankEmailCard } from "../components/BankEmailCard";
 import { CanvasRenewalCard } from "../components/CanvasRenewalCard";
+import { GoogleApprovals } from "../components/GoogleApprovals";
 import { TelegramCard } from "../components/TelegramCard";
 import { ICON } from "../components/icons";
 import { useConfirm } from "../components/dialog";
@@ -91,6 +92,7 @@ function AssistantGoogleCard({
   const [status, setStatus] = useState<GoogleAccessStatus | null>(null);
   const [message, setMessage] = useState<Status>(googleReturn);
   const [busy, setBusy] = useState(false);
+  const [approvalRefresh, setApprovalRefresh] = useState(0);
 
   const load = useCallback(() => {
     api<GoogleAccessStatus>("google")
@@ -98,6 +100,13 @@ function AssistantGoogleCard({
       .catch((error) => setMessage({ tone: "error", text: errorText(error) }));
   }, []);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (
+      status?.connected &&
+      window.location.hash === "#assistant-calendar-access"
+    )
+      document.getElementById("assistant-calendar-access")?.scrollIntoView();
+  }, [status?.connected]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -108,6 +117,7 @@ function AssistantGoogleCard({
       setMessage({ tone: "error", text: errorText(error) });
     } finally {
       setBusy(false);
+      setApprovalRefresh((value) => value + 1);
     }
   };
 
@@ -115,6 +125,7 @@ function AssistantGoogleCard({
 
   return (
     <Card
+      id="assistant-calendar-access"
       title="Assistant's calendar access"
       description="Lets the assistant look up your events and add, move or delete them when you ask, in Telegram or Chat. Connect your Google account once."
     >
@@ -223,6 +234,9 @@ function AssistantGoogleCard({
         )}
         {message && <Notice tone={message.tone}>{message.text}</Notice>}
       </Row>
+      {status?.connected && (
+        <GoogleApprovals fresh={fresh} refresh={approvalRefresh} />
+      )}
     </Card>
   );
 }

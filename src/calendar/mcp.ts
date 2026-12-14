@@ -14,6 +14,132 @@ export interface ToolResult {
   isError?: boolean;
   resultType?: "complete" | "input_required";
   _meta?: Record<string, unknown>;
+  inputRequests?: unknown;
+  requestState?: unknown;
+}
+
+export interface ApprovalForm {
+  id: string;
+  message: string;
+  fields: Array<{
+    name: string;
+    title: string;
+    choices: Array<{ value: string; label: string }>;
+  }>;
+}
+
+export interface CalendarChallenge {
+  requestState: string;
+  forms: ApprovalForm[];
+}
+
+export interface CalendarToolOptions {
+  onApproval?: (challenge: CalendarChallenge) => Promise<never>;
+  continuation?: {
+    requestState: string;
+    inputResponses: Record<string, unknown>;
+  };
+}
+
+// A confirmed non-execution: Google paused the call and its challenge has
+// been durably saved. This is different from an uncertain network failure.
+export class CalendarApprovalRequired extends Error {
+  constructor(readonly toolName?: string) {
+    super(
+      "Google calendar access needs approval. Open the NUSHelper website → Settings → Assistant's calendar access to review it. This action has not run yet.",
+    );
+    this.name = "CalendarApprovalRequired";
+  }
+
+  get readOnly(): boolean {
+    return [
+      "list_events",
+      "get_event",
+      "list_calendars",
+      "get_calendar",
+    ].includes(this.toolName ?? "");
+  }
+}
+
+export function calendarChallenge(result: ToolResult): CalendarChallenge {
+  const requests = result.inputRequests;
+  const fail = () =>
+    new CalendarMcpError(
+      "Google requested an unsupported approval form. The calendar action was not executed.",
+    );
+  if (
+    typeof result.requestState !== "string" ||
+    !result.requestState ||
+    !requests ||
+    typeof requests !== "object" ||
+    Array.isArray(requests)
+  )
+    throw fail();
+  const forms: ApprovalForm[] = [];
+  for (const [id, raw] of Object.entries(requests)) {
+    const request = raw as {
+      method?: string;
+      params?: {
+        mode?: string;
+        message?: string;
+        requestedSchema?: {
+          type?: string;
+          required?: unknown;
+          properties?: Record<
+            string,
+            {
+              type?: string;
+              title?: string;
+              enum?: unknown;
+              enumNames?: unknown;
+            }
+          >;
+        };
+      };
+    };
+    const params = request?.params;
+    const schema = params?.requestedSchema;
+    if (
+      request?.method !== "elicitation/create" ||
+      params?.mode !== "form" ||
+      typeof params.message !== "string" ||
+      schema?.type !== "object" ||
+      !schema.properties ||
+      !Array.isArray(schema.required)
+    )
+      throw fail();
+    const fields: ApprovalForm["fields"] = [];
+    for (const [name, field] of Object.entries(schema.properties)) {
+      if (
+        field.type !== "string" ||
+        !Array.isArray(field.enum) ||
+        !field.enum.length ||
+        field.enum.some((value) => typeof value !== "string" || !value) ||
+        !Array.isArray(field.enumNames) ||
+        field.enumNames.length !== field.enum.length ||
+        field.enumNames.some((label) => typeof label !== "string")
+      )
+        throw fail();
+      fields.push({
+        name,
+        title: field.title ?? name,
+        choices: field.enum.map((value, index) => ({
+          value,
+          label: (field.enumNames as string[])[index]!,
+        })),
+      });
+    }
+    if (
+      !fields.length ||
+      schema.required.some(
+        (name) => !fields.some((field) => field.name === name),
+      )
+    )
+      throw fail();
+    forms.push({ id, message: params.message, fields });
+  }
+  if (!forms.length || forms.length > 10) throw fail();
+  return { requestState: result.requestState, forms };
 }
 
 export class CalendarMcpError extends Error {
@@ -22,6 +148,7 @@ export class CalendarMcpError extends Error {
     readonly status?: number,
     // A refusal from the server's tool itself (not sign-in or network).
     readonly fromTool = false,
+    readonly notExecuted = false,
   ) {
     super(message);
     this.name = "CalendarMcpError";
@@ -80,6 +207,12 @@ function refusal(
       "The Google Calendar action was cancelled because approval was declined.",
       status,
       fromTool,
+      // Only structured denial or Google's exact documented fallback is
+      // strong enough to release a durable create-attempt guard.
+      (Array.isArray(info.details) &&
+        info.details.some((detail) => detail?.reason === "UserDeniedAction")) ||
+        message.trim() ===
+          "Action canceled. The user declined the confirmation request.",
     );
   if (/AdminPolicyBlock/.test(reason) || /administrator.*block/i.test(message))
     return new CalendarMcpError(
@@ -159,6 +292,7 @@ export async function callCalendarTool(
   args: Record<string, unknown>,
   accessToken: string,
   fetchImpl: Fetch = fetch,
+  options: CalendarToolOptions = {},
 ): Promise<ToolResult> {
   // One request only, including for writes: never replay a failed/uncertain POST.
   let response: Response;
@@ -185,15 +319,18 @@ export async function callCalendarTool(
         params: {
           name,
           arguments: args,
+          ...options.continuation,
           _meta: {
             "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
             "io.modelcontextprotocol/clientInfo": {
               name: "nushelper",
               version: "1",
             },
-            // Telegram's local Create button is not Google's approval form.
-            // Don't claim support or silently approve a server challenge.
-            "io.modelcontextprotocol/clientCapabilities": {},
+            // Only clients that can durably save and render the challenge
+            // advertise support. A local Create button is not this approval.
+            "io.modelcontextprotocol/clientCapabilities": options.onApproval
+              ? { elicitation: { form: {} } }
+              : {},
           },
         },
       }),
@@ -221,6 +358,8 @@ export async function callCalendarTool(
     throw new CalendarMcpError("Google Calendar sent no usable reply.");
   const result = reply.result as ToolResult;
   if (result.resultType === "input_required") {
+    if (options.onApproval)
+      return options.onApproval(calendarChallenge(result));
     throw refusal(name, undefined, { code: -32021 });
   }
   if (result.isError) {

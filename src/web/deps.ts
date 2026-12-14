@@ -36,6 +36,7 @@ import {
 } from "../telegram-webhook.js";
 import { webhookSecretFor } from "../webhook-secret.js";
 import { canvasRenewal } from "../canvas/renewal-runtime.js";
+import { calendarApprovals } from "../calendar/approval-runtime.js";
 
 let botUsername: Promise<string> | undefined;
 
@@ -60,6 +61,7 @@ function aiClient(): OpenAI {
 }
 
 export const webDependencies: WebDependencies = {
+  googleApprovals: calendarApprovals,
   canvasRenewal,
   botToken: telegramBotToken,
   ownerId: telegramOwnerId,
@@ -69,6 +71,7 @@ export const webDependencies: WebDependencies = {
 
   features,
   google: googleAccess({
+    calendarCall: (name, args) => calendarApprovals.call(name, args),
     store: settingsStore,
     botToken: telegramBotToken,
     ownerId: telegramOwnerId,

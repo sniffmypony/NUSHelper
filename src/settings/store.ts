@@ -1,4 +1,4 @@
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, sql, notLike } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { botSecrets, botSettings, settingsAudit } from "../db/schema.js";
 import {
@@ -36,7 +36,10 @@ export interface SettingsStore {
 
 export const settingsStore: SettingsStore = {
   async values() {
-    const rows = await db.select().from(botSettings);
+    const rows = await db
+      .select()
+      .from(botSettings)
+      .where(notLike(botSettings.key, "internal:%"));
     return new Map(
       rows.map((row) => [
         row.key,

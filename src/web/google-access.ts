@@ -57,6 +57,10 @@ export interface GoogleAccessDependencies {
   siteUrl(): string | null;
   settingsChanged(): Promise<void>;
   fetchImpl?: typeof fetch;
+  calendarCall?: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<ToolResult>;
 }
 
 function clientConfig(): { clientId: string; clientSecret: string } | null {
@@ -185,18 +189,16 @@ export function googleAccess(deps: GoogleAccessDependencies): GoogleAccess {
       });
       const now = DateTime.now().setZone(SINGAPORE_TIME_ZONE);
       const local = "yyyy-LL-dd'T'HH:mm:ss";
-      const result = await callCalendarTool(
-        "list_events",
-        {
-          ...(calendarId() ? { calendarId: calendarId() } : {}),
-          startTime: now.toFormat(local),
-          endTime: now.plus({ days: 7 }).toFormat(local),
-          timeZone: SINGAPORE_TIME_ZONE,
-          pageSize: 5,
-        },
-        token,
-        fetchImpl,
-      );
+      const call =
+        deps.calendarCall ??
+        ((name, args) => callCalendarTool(name, args, token, fetchImpl));
+      const result = await call("list_events", {
+        ...(calendarId() ? { calendarId: calendarId() } : {}),
+        startTime: now.toFormat(local),
+        endTime: now.plus({ days: 7 }).toFormat(local),
+        timeZone: SINGAPORE_TIME_ZONE,
+        pageSize: 5,
+      });
       return { count: eventsIn(result)?.length ?? null };
     },
   };

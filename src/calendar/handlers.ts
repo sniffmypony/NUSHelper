@@ -114,11 +114,14 @@ function resultKeyboard(mapping: CalendarEventMapping) {
 // The assistant's actions (an AI's) go through Google's Calendar MCP server
 // once it's connected (see assistant-gateway.ts); typed messages and the
 // rest keep the service account.
-async function operations(viaAssistant = false): Promise<CalendarOperations> {
+async function operations(
+  viaAssistant = false,
+  operationId?: string,
+): Promise<CalendarOperations> {
   return new CalendarOperations(
     calendarStore,
     viaAssistant
-      ? await assistantCalendarGateway()
+      ? await assistantCalendarGateway(undefined, operationId)
       : await getCalendarGateway(),
   );
 }
@@ -358,7 +361,7 @@ export function registerCalendarHandlers(
       await replyForResult(
         ctx,
         await (
-          await operations(viaAssistant)
+          await operations(viaAssistant, operationId)
         ).confirmCreate(operationId, ownerId, Boolean(ctx.match[2])),
         "create",
         viaAssistant,
@@ -379,7 +382,7 @@ export function registerCalendarHandlers(
       await replyForResult(
         ctx,
         await (
-          await operations(viaAssistant)
+          await operations(viaAssistant, operationId)
         ).confirmUpdate(operationId, ownerId, Boolean(ctx.match[2])),
         "update",
         viaAssistant,
@@ -450,7 +453,7 @@ export function registerCalendarHandlers(
       await replyForResult(
         ctx,
         await (
-          await operations(viaAssistant)
+          await operations(viaAssistant, operationId)
         ).confirmDelete(operationId, ownerId),
         "delete",
       );

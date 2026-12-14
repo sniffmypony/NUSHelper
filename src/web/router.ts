@@ -35,6 +35,10 @@ import { plannerRoute } from "./planner-routes.js";
 import type { WebhookStatus } from "../telegram-webhook.js";
 import { setupChecklist, type Features } from "./setup.js";
 import type { GoogleAccess } from "./google-access.js";
+import type {
+  GoogleApprovals,
+  ApprovalSelections,
+} from "../calendar/approvals.js";
 import { isEffortSetting, type EffortSetting } from "../assistant/effort.js";
 
 // The website's API (/api/web/...). Everything except the sign-in needs the
@@ -66,6 +70,7 @@ export interface WebResponse {
 }
 
 export interface WebDependencies {
+  googleApprovals?: GoogleApprovals;
   botToken(): string;
   ownerId(): string;
   nowSeconds(): number;
@@ -418,6 +423,43 @@ export async function handleWebRequest(
     }
 
     if (route.startsWith("google")) {
+      if (route === "google/approvals" && deps.googleApprovals) {
+        if (method === "GET")
+          return json(200, {
+            approvals: await deps.googleApprovals.list(session.uid),
+          });
+        if (method === "POST") {
+          if (!isFresh(session, now))
+            return fail(
+              401,
+              "Sign in again before granting Google calendar permissions.",
+            );
+          const id = text(request.body, "id");
+          const revision = text(request.body, "revision");
+          const selections = (
+            request.body as { selections?: ApprovalSelections } | undefined
+          )?.selections;
+          if (!id || !revision || !/^[0-9a-f-]{36}$/.test(id) || !selections)
+            return fail(400, "Choose an option for each Google approval.");
+          try {
+            return json(
+              200,
+              await deps.googleApprovals.resolve(
+                id,
+                session.uid,
+                selections,
+                revision,
+              ),
+            );
+          } catch {
+            // No Google state, arguments or credentials in API errors.
+            return fail(
+              409,
+              "This approval is unavailable, expired, or already handled. Refresh the list; resend the calendar request if needed.",
+            );
+          }
+        }
+      }
       if (method === "GET" && route === "google") {
         return json(200, deps.google.status());
       }
