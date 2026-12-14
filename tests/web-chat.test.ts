@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { CalendarApprovalRequired } from "../src/calendar/mcp.js";
 import {
   applyCard,
   CardError,
@@ -376,6 +377,44 @@ describe("chat cards", () => {
     await expect(applyCard(done, "confirm", run)).rejects.toBeInstanceOf(
       CardError,
     );
+  });
+
+  it("directs paused calendar cards to Settings without offering a duplicate retry", async () => {
+    const run = executors();
+    run.addCalendarEvent = vi.fn(async () => {
+      throw new CalendarApprovalRequired();
+    });
+    const card: ChatCard = {
+      type: "calendar-create",
+      line: "14:00-15:00, Lab, 27-11-2026",
+      label: "Lab",
+      state: "pending",
+    };
+    const paused = await applyCard(card, "confirm", run);
+    expect(paused).toMatchObject({ state: "approval" });
+    expect(paused.result).toContain("Settings");
+    expect(parseCards([paused])).toHaveLength(1);
+    await expect(applyCard(paused, "confirm", run)).rejects.toBeInstanceOf(
+      CardError,
+    );
+    expect(run.addCalendarEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a calendar card to continue after its read approval", async () => {
+    const run = executors();
+    run.addCalendarEvent = vi
+      .fn()
+      .mockRejectedValueOnce(new CalendarApprovalRequired("list_events"))
+      .mockResolvedValueOnce({ ok: true, message: "Added" });
+    const card: ChatCard = {
+      type: "calendar-create",
+      line: "14:00-15:00, Lab, 27-11-2026",
+      label: "Lab",
+      state: "pending",
+    };
+    const paused = await applyCard(card, "confirm", run);
+    expect(paused).toMatchObject({ state: "approval", approvalRead: true });
+    expect((await applyCard(paused, "confirm", run)).state).toBe("done");
   });
 
   it("lets a failed card be tried again", async () => {

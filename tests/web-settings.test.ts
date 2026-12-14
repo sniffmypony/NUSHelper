@@ -690,6 +690,73 @@ describe("one query at a time on the single database connection", () => {
 });
 
 describe("settings for a new copy", () => {
+  it("requires a fresh owner session and CSRF protection for Google approvals", async () => {
+    const { deps, call, cookieFor } = setup();
+    deps.googleApprovals = {
+      list: vi.fn(async () => []),
+      call: vi.fn(),
+      resolve: vi.fn(async () => ({ message: "Calendar event created." })),
+    };
+    const body = {
+      id: "01234567-0123-0123-0123-0123456789ab",
+      revision: "revision-1",
+      selections: { approval_choice: { approval_choice: "ALLOW_TOOL_ALWAYS" } },
+    };
+    expect(
+      (await call({ method: "GET", route: "google/approvals" })).status,
+    ).toBe(401);
+    expect(
+      (
+        await call({
+          method: "GET",
+          route: "google/approvals",
+          cookie: cookieFor(),
+        })
+      ).body,
+    ).toEqual({ approvals: [] });
+    for (const request of [
+      { cookie: undefined },
+      { cookie: cookieFor(NOW - 601) },
+      { cookie: cookieFor(), csrfHeader: undefined },
+    ]) {
+      expect(
+        (
+          await call({
+            method: "POST",
+            route: "google/approvals",
+            body,
+            ...request,
+          })
+        ).status,
+      ).toBeGreaterThanOrEqual(400);
+    }
+    expect(deps.googleApprovals.resolve).not.toHaveBeenCalled();
+    const result = await call({
+      method: "POST",
+      route: "google/approvals",
+      cookie: cookieFor(),
+      body,
+    });
+    expect(result.status).toBe(200);
+    expect(deps.googleApprovals.resolve).toHaveBeenCalledWith(
+      body.id,
+      OWNER,
+      body.selections,
+      body.revision,
+    );
+    vi.mocked(deps.googleApprovals.resolve).mockRejectedValueOnce(
+      new Error("opaque secret provider state"),
+    );
+    const failed = await call({
+      method: "POST",
+      route: "google/approvals",
+      cookie: cookieFor(),
+      body,
+    });
+    expect(failed.status).toBe(409);
+    expect(JSON.stringify(failed)).not.toContain("opaque secret");
+  });
+
   it("requires a fresh owner session and CSRF protection to run or disable renewal", async () => {
     const { deps, call, cookieFor, store } = setup();
     deps.canvasRenewal = {

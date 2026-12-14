@@ -21,6 +21,7 @@ import {
   PinOff,
   Plus,
   Search,
+  ShieldAlert,
   Trash2,
   Undo2,
   X,
@@ -96,6 +97,7 @@ const CARD_STATE: Record<
   done: { label: "Done", tone: "ok" },
   cancelled: { label: "Cancelled", tone: "neutral" },
   failed: { label: "Failed", tone: "danger" },
+  approval: { label: "Review in Settings", tone: "info" },
 };
 
 // The assistant's actions: what it will do (or did), and the buttons to
@@ -131,7 +133,10 @@ function Cards({
       {message.cards.map((card, index) => {
         const kind = CARD[card.type];
         const state = CARD_STATE[card.state];
-        const open = card.state === "pending" || card.state === "failed";
+        const open =
+          card.state === "pending" ||
+          card.state === "failed" ||
+          (card.state === "approval" && card.approvalRead);
         return (
           <div
             key={index}
@@ -148,7 +153,13 @@ function Cards({
               {state && (
                 <Badge
                   tone={state.tone}
-                  icon={card.state === "done" ? Check : undefined}
+                  icon={
+                    card.state === "done"
+                      ? Check
+                      : card.state === "approval"
+                        ? ShieldAlert
+                        : undefined
+                  }
                   className="animate-fade"
                 >
                   {card.type === "undo" && card.state === "done"
@@ -178,11 +189,13 @@ function Cards({
                   disabled={busy !== null}
                   onClick={() => void press(index, "confirm")}
                 >
-                  {card.conflictWarning
-                    ? "Create anyway"
-                    : card.state === "failed"
-                      ? "Try again"
-                      : kind.confirm}
+                  {card.state === "approval"
+                    ? "Continue after approval"
+                    : card.conflictWarning
+                      ? "Create anyway"
+                      : card.state === "failed"
+                        ? "Try again"
+                        : kind.confirm}
                 </Button>
                 {kind.cancel && (
                   <Button
@@ -195,6 +208,16 @@ function Cards({
                   </Button>
                 )}
               </div>
+            )}
+            {card.state === "approval" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="mt-2 ml-6.5"
+                onClick={() => navigate("/settings#assistant-calendar-access")}
+              >
+                Review Google approval
+              </Button>
             )}
           </div>
         );

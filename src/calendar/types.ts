@@ -123,6 +123,8 @@ export interface CalendarStore {
     operationId: string,
     ownerId: string,
     now: Date,
+    // Only after an explicit, structured provider non-execution result.
+    unexecutedCreate?: boolean,
   ): Promise<void>;
   // Persist a non-replayable attempt BEFORE a server-assigned-id create.
   // Uses the existing `failed` status until the completed mapping is saved.

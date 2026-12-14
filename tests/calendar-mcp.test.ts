@@ -14,6 +14,26 @@ function fakeServer(toolReply: unknown) {
 
 describe("calling Google's Calendar MCP server", () => {
   it.each([
+    ["Action canceled. The user declined the confirmation request.", true],
+    ["Could not finish event 'user declined' after a response error.", false],
+  ])(
+    "only marks a documented denial as non-execution: %s",
+    async (message, notExecuted) => {
+      const server = fakeServer({
+        resultType: "complete",
+        isError: true,
+        content: [{ type: "text", text: message }],
+      });
+      const error = await callCalendarTool(
+        "create_event",
+        {},
+        "fixture-access",
+        server,
+      ).catch((failure: unknown) => failure);
+      expect(error).toHaveProperty("notExecuted", notExecuted);
+    },
+  );
+  it.each([
     "list_events",
     "get_event",
     "create_event",

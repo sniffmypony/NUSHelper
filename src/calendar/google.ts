@@ -441,7 +441,9 @@ export function calendarErrorMessage(error: unknown): string {
   // The assistant's MCP access explains itself (never with the token).
   if (
     error instanceof Error &&
-    (error.name === "CalendarMcpError" || error.name === "AssistantCalendarOff")
+    (error.name === "CalendarMcpError" ||
+      error.name === "CalendarApprovalRequired" ||
+      error.name === "AssistantCalendarOff")
   ) {
     return error.message;
   }

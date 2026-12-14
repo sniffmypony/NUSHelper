@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { calendarId } from "./config.js";
 import { conflictMessage, findCalendarConflicts } from "./conflicts.js";
+import { CalendarApprovalRequired, CalendarMcpError } from "./mcp.js";
 import { storedCalendarEvent, type ParsedCalendarEvent } from "./parser.js";
 import type {
   CalendarEventMapping,
@@ -256,7 +257,15 @@ export class CalendarOperations {
       await this.store.completePending(operationId, ownerId);
       return { status: "created", mapping };
     } catch (error) {
-      await this.store.releasePending(operationId, ownerId, this.now());
+      // A saved input_required challenge or explicit user denial proves
+      // non-execution. Network/response failures retain the create guard.
+      await this.store.releasePending(
+        operationId,
+        ownerId,
+        this.now(),
+        error instanceof CalendarApprovalRequired ||
+          (error instanceof CalendarMcpError && error.notExecuted),
+      );
       throw error;
     }
   }

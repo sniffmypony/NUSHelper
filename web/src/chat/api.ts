@@ -2,7 +2,8 @@ import { ApiError } from "../api";
 
 // Website chat: types and the streamed reply.
 
-export type CardState = "pending" | "done" | "cancelled" | "failed";
+export type CardState =
+  "pending" | "done" | "cancelled" | "failed" | "approval";
 
 export interface ChatCard {
   type: "delete" | "undo" | "calendar-create" | "calendar-delete";
@@ -10,6 +11,7 @@ export interface ChatCard {
   state: CardState;
   result?: string;
   conflictWarning?: boolean;
+  approvalRead?: boolean;
 }
 
 export interface ChatMessage {

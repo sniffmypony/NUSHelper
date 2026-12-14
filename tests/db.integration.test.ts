@@ -13,6 +13,59 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     return { db, sql };
   }
 
+  it("encrypts website Google approvals, excludes them from settings, and claims them once", async () => {
+    const { db, sql } = await connect();
+    const { randomUUID } = await import("node:crypto");
+    const { encryptedApprovalStore } =
+      await import("../src/calendar/approval-store.js");
+    const { settingsStore } = await import("../src/settings/store.js");
+    const store = encryptedApprovalStore(() => "fixture-encryption-key");
+    const otherInstance = encryptedApprovalStore(
+      () => "fixture-encryption-key",
+    );
+    const record = {
+      id: randomUUID(),
+      revision: randomUUID(),
+      ownerId: "approval-fixture-owner",
+      binding: "fixture-binding",
+      name: "create_event",
+      args: { summary: "Private fixture event" },
+      challenge: { requestState: "private-opaque-request-state", forms: [] },
+      status: "pending" as const,
+      expiresAt: Date.now() + 15 * 60_000,
+    };
+    const key = `internal:google-approval:${record.id}`;
+    try {
+      await store.create(record);
+      const [stored] = await db.execute(
+        sql`select value from bot_settings where key = ${key}`,
+      );
+      expect(String(stored.value)).not.toContain("Private fixture");
+      expect(String(stored.value)).not.toContain("private-opaque");
+      expect((await settingsStore.values()).has(key)).toBe(false);
+      expect(await store.get(record.id, "other-owner")).toBeNull();
+      expect(
+        await encryptedApprovalStore(() => "wrong-key").get(
+          record.id,
+          record.ownerId,
+        ),
+      ).toBeNull();
+      const first = await store.get(record.id, record.ownerId);
+      const second = await otherInstance.get(record.id, record.ownerId);
+      expect(first?.challenge.requestState).toBe(
+        "private-opaque-request-state",
+      );
+      // Separate instances race, as independent website requests do.
+      const claims = await Promise.all([
+        store.replace(first!, { ...first!, status: "processing" }),
+        otherInstance.replace(second!, { ...second!, status: "processing" }),
+      ]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+    } finally {
+      await db.execute(sql`delete from bot_settings where key = ${key}`);
+    }
+  });
+
   it("durably guards server-assigned calendar creation against concurrent and stale retries", async () => {
     const { db, sql } = await connect();
     const { randomUUID } = await import("node:crypto");
@@ -71,6 +124,18 @@ describe.skipIf(!url)("the database client against Postgres", () => {
           new Date(now.getTime() + 3 * 60_000),
         ),
       ).toBeNull();
+      await store.releasePending(operationId, "other-owner", now, true);
+      expect((await store.getPending(operationId, owner))?.status).toBe(
+        "failed",
+      );
+      await store.releasePending(operationId, owner, now, true);
+      expect((await store.getPending(operationId, owner))?.status).toBe(
+        "pending",
+      );
+      expect(await store.claimPending(operationId, owner, now)).not.toBeNull();
+      expect(
+        await store.guardServerAssignedCreate(operationId, owner, now),
+      ).toBe(true);
       await store.completePending(operationId, owner);
       expect((await store.getPending(operationId, owner))?.status).toBe(
         "completed",
