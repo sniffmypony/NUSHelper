@@ -16,19 +16,21 @@ vi.mock("../src/calendar/google.js", () => ({
   getCalendarGateway: vi.fn(async () => ({ kind: "service-account" })),
 }));
 
-// A Calendar MCP server that answers each tool call with `answer(name, args)`.
+// Match Google's stateless protocol: reject the obsolete initialize handshake.
 function server(
   answer: (name: string, args: Record<string, unknown>) => unknown,
 ) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
     const message = JSON.parse(String(init?.body));
-    if (!("id" in message)) return new Response(null, { status: 202 });
-    let result: unknown = { protocolVersion: "2025-06-18" };
-    if (message.method === "tools/call") {
-      calls.push({ name: message.params.name, args: message.params.arguments });
-      result = answer(message.params.name, message.params.arguments);
-    }
+    if (
+      message.method !== "tools/call" ||
+      message.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !==
+        "2026-07-28"
+    )
+      return new Response("Unsupported stateful request", { status: 400 });
+    calls.push({ name: message.params.name, args: message.params.arguments });
+    const result = answer(message.params.name, message.params.arguments);
     return new Response(
       JSON.stringify({ jsonrpc: "2.0", id: message.id, result }),
       {
@@ -168,6 +170,18 @@ describe("the assistant's calendar through MCP", () => {
     expect(await gateway.get("gone")).toBeNull();
     expect(await gateway.getAgendaEvent("gone")).toBeNull();
   });
+
+  it.each(["get", "getAgendaEvent"] as const)(
+    "does not turn permission or approval failures in %s into missing events",
+    async (method) => {
+      const { gateway } = server(() => ({
+        isError: true,
+        content: [{ type: "text", text: "Access denied" }],
+        _meta: { "google.com/error": { status: "PERMISSION_DENIED" } },
+      }));
+      await expect(gateway[method]("event1")).rejects.toThrow("permission");
+    },
+  );
 
   // The shape Google's server sent to Settings → Check (28 Nov 2026):
   // the events in structuredContent, and the same JSON as text.

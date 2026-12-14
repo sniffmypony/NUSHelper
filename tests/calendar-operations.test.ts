@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { FIXED_TIME_ZONE } from "../src/calendar/config.js";
 import { CalendarOperations } from "../src/calendar/operations.js";
+import { McpCalendarGateway } from "../src/calendar/mcp-gateway.js";
 import type { ParsedCalendarEvent } from "../src/calendar/parser.js";
 import type {
   CalendarEventMapping,
@@ -174,6 +175,102 @@ class MemoryGateway implements CalendarGateway {
       : ("already-deleted" as const);
   }
 }
+
+// The four failed confirmations in the owner's report. Exercise the actual
+// operations + MCP transport together, including lookup and clash detection.
+describe("confirming December plans through stateless Calendar MCP", () => {
+  it.each([
+    ["Meet pinxin", "24", "12", "18"],
+    ["Sing k mitch and loo", "23", "18", "22"],
+    ["Send aovan off", "22", "20", "23"],
+    ["Dune at waterwaypoint", "21", "14", "17"],
+  ])(
+    "creates %s on 2026-12-%s once after confirmation",
+    async (title, day, start, end) => {
+      const calls: Array<{ name: string; arguments: Record<string, unknown> }> =
+        [];
+      const server = vi.fn<typeof fetch>(async (url, init) => {
+        expect(String(url)).toBe("https://calendarmcp.googleapis.com/mcp/v1");
+        const request = JSON.parse(String(init?.body));
+        if (
+          request.method !== "tools/call" ||
+          new Headers(init?.headers).get("MCP-Protocol-Version") !==
+            "2026-07-28" ||
+          request.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !==
+            "2026-07-28"
+        )
+          return new Response("Unsupported stateful request", { status: 400 });
+        calls.push(request.params);
+        let result: unknown;
+        if (request.params.name === "get_event") {
+          result = {
+            resultType: "complete",
+            isError: true,
+            _meta: { "google.com/error": { status: "NOT_FOUND" } },
+          };
+        } else if (request.params.name === "list_events") {
+          result = {
+            resultType: "complete",
+            structuredContent: { events: [] },
+          };
+        } else if (request.params.name === "create_event") {
+          result = {
+            resultType: "complete",
+            structuredContent: {
+              id: "google-chosen-id",
+              htmlLink: "https://calendar.google.com/event",
+            },
+          };
+        } else throw new Error("Unexpected tool");
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: request.id, result }),
+          { headers: { "content-type": "application/json" } },
+        );
+      });
+      const now = () => new Date("2026-12-14T02:51:00Z");
+      const store = new MemoryStore();
+      const gateway = new McpCalendarGateway(
+        async () => "fake-access-token",
+        server,
+      );
+      const operations = new CalendarOperations(store, gateway, now);
+      const pending = await operations.stageEvent(
+        OWNER,
+        "123",
+        900,
+        0,
+        {
+          ...draft(title),
+          startDateTime: `2026-12-${day}T${start}:00:00+08:00`,
+          endDateTime: `2026-12-${day}T${end}:00:00+08:00`,
+        },
+        null,
+      );
+      expect(server).not.toHaveBeenCalled();
+      expect(
+        await operations.confirmCreate(pending.operationId, OWNER),
+      ).toMatchObject({
+        status: "created",
+        mapping: { googleEventId: "google-chosen-id", title },
+      });
+      expect(
+        await operations.confirmCreate(pending.operationId, OWNER),
+      ).toMatchObject({ status: "already-completed" });
+      expect(calls.map((call) => call.name)).toEqual([
+        "get_event",
+        "list_events",
+        "create_event",
+      ]);
+      expect(calls[2].arguments).toMatchObject({
+        summary: title,
+        startTime: `2026-12-${day}T${start}:00:00`,
+        endTime: `2026-12-${day}T${end}:00:00`,
+        timeZone: "Asia/Singapore",
+        notificationLevel: "NONE",
+      });
+    },
+  );
+});
 
 function setup() {
   const store = new MemoryStore();
