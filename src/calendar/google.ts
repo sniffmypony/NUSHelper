@@ -83,6 +83,8 @@ export function eventTiming(
 export class GoogleCalendarGateway
   implements CalendarGateway, BirthdayCalendar
 {
+  readonly createIdMode = "client";
+
   constructor(private readonly client: calendar_v3.Calendar) {}
 
   // `id` lets the website test a calendar before switching to it.

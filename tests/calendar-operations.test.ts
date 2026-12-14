@@ -80,6 +80,23 @@ class MemoryStore implements CalendarStore {
     if (row?.status === "processing" && row.expiresAt > now)
       row.status = "pending";
   }
+  async guardServerAssignedCreate(
+    operationId: string,
+    ownerId: string,
+    now: Date,
+  ) {
+    const row = await this.getPending(operationId, ownerId);
+    if (
+      !row ||
+      row.kind !== "create" ||
+      row.status !== "processing" ||
+      row.expiresAt <= now
+    )
+      return false;
+    row.status = "failed";
+    row.updatedAt = now;
+    return true;
+  }
   async completePending(operationId: string, ownerId: string) {
     const row = await this.getPending(operationId, ownerId);
     if (row) row.status = "completed";
@@ -177,7 +194,8 @@ class MemoryGateway implements CalendarGateway {
 }
 
 // The four failed confirmations in the owner's report. Exercise the actual
-// operations + MCP transport together, including lookup and clash detection.
+// operations + MCP transport together, including clash detection. A local
+// placeholder isn't a Google MCP event id, so looking it up must fail the test.
 describe("confirming December plans through stateless Calendar MCP", () => {
   it.each([
     ["Meet pinxin", "24", "12", "18"],
@@ -203,11 +221,9 @@ describe("confirming December plans through stateless Calendar MCP", () => {
         calls.push(request.params);
         let result: unknown;
         if (request.params.name === "get_event") {
-          result = {
-            resultType: "complete",
-            isError: true,
-            _meta: { "google.com/error": { status: "NOT_FOUND" } },
-          };
+          // Production rejects the bot's provisional REST-style id with 400.
+          // MCP assigns its own id when create_event actually runs.
+          return new Response("Invalid event identifier", { status: 400 });
         } else if (request.params.name === "list_events") {
           result = {
             resultType: "complete",
@@ -256,12 +272,12 @@ describe("confirming December plans through stateless Calendar MCP", () => {
       expect(
         await operations.confirmCreate(pending.operationId, OWNER),
       ).toMatchObject({ status: "already-completed" });
+      expect(pending.googleEventId).toBeNull();
       expect(calls.map((call) => call.name)).toEqual([
-        "get_event",
         "list_events",
         "create_event",
       ]);
-      expect(calls[2].arguments).toMatchObject({
+      expect(calls[1].arguments).toMatchObject({
         summary: title,
         startTime: `2026-12-${day}T${start}:00:00`,
         endTime: `2026-12-${day}T${end}:00:00`,
@@ -282,6 +298,218 @@ function setup() {
   );
   return { store, gateway, operations };
 }
+
+class ServerIdGateway extends MemoryGateway {
+  readonly createIdMode = "server";
+  async get(): Promise<StoredGoogleEvent | null> {
+    throw new Error("A provisional id must not be looked up through MCP");
+  }
+  async create() {
+    return super.create(`google-id-${this.createCount + 1}`);
+  }
+}
+
+function serverIdSetup() {
+  const store = new MemoryStore();
+  const gateway = new ServerIdGateway();
+  let clock = NOW;
+  const operations = new CalendarOperations(store, gateway, () => clock);
+  return {
+    store,
+    gateway,
+    operations,
+    advance: (ms: number) => {
+      clock = new Date(clock.getTime() + ms);
+    },
+  };
+}
+
+describe("creation when Google assigns the event id", () => {
+  it("accepts an old preview's provisional id without looking it up, and saves Google's returned id", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      20,
+      0,
+      draft(),
+      null,
+    );
+    pending.googleEventId = `tg${"a".repeat(40)}`; // Preview from before this fix.
+    const get = vi.spyOn(gateway, "get");
+    const create = vi.spyOn(gateway, "create");
+    const result = await operations.confirmCreate(pending.operationId, OWNER);
+    expect(result).toMatchObject({
+      status: "created",
+      mapping: { googleEventId: "google-id-1" },
+    });
+    expect(get).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(store.pending.get(pending.operationId)?.status).toBe("completed");
+  });
+
+  it("records a durable attempt before calling create, and double clicks only submit once", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      21,
+      0,
+      draft(),
+      null,
+    );
+    const original = gateway.create.bind(gateway);
+    vi.spyOn(gateway, "create").mockImplementation(async () => {
+      expect(store.pending.get(pending.operationId)?.status).toBe("failed");
+      return original();
+    });
+    const results = await Promise.all([
+      operations.confirmCreate(pending.operationId, OWNER),
+      operations.confirmCreate(pending.operationId, OWNER),
+    ]);
+    expect(results.map((result) => result.status)).toContain("created");
+    expect(gateway.createCount).toBe(1);
+  });
+
+  it("asks about clashes before guarding or sending any creation", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    gateway.agenda = [
+      {
+        id: "busy",
+        title: "Existing event",
+        htmlLink: null,
+        allDay: false,
+        startDateTime: draft().startDateTime,
+        endDateTime: draft().endDateTime,
+      },
+    ];
+    const guard = vi.spyOn(store, "guardServerAssignedCreate");
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      22,
+      0,
+      draft(),
+      null,
+    );
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "conflict" });
+    expect(guard).not.toHaveBeenCalled();
+    expect(gateway.createCount).toBe(0);
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER, true),
+    ).toMatchObject({ status: "created" });
+    expect(gateway.createCount).toBe(1);
+  });
+
+  it("does not create when clash checks or guard persistence fail, and allows a safe pre-write retry", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      23,
+      0,
+      draft(),
+      null,
+    );
+    vi.spyOn(gateway, "listRange").mockRejectedValueOnce(
+      new Error("Calendar unavailable"),
+    );
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Calendar unavailable");
+    vi.spyOn(store, "guardServerAssignedCreate").mockRejectedValueOnce(
+      new Error("Database unavailable"),
+    );
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Database unavailable");
+    expect(gateway.createCount).toBe(0);
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "created" });
+  });
+
+  it("does not replay after Google may have created an event, including after preview expiry", async () => {
+    const { store, gateway, operations, advance } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      24,
+      0,
+      draft(),
+      null,
+    );
+    const original = gateway.create.bind(gateway);
+    vi.spyOn(gateway, "create").mockImplementationOnce(async () => {
+      await original();
+      throw new Error("Response lost");
+    });
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Response lost");
+    expect(store.pending.get(pending.operationId)?.status).toBe("failed");
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "uncertain" });
+    advance(24 * 60 * 60_000);
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "uncertain" });
+    expect(gateway.createCount).toBe(1);
+    expect(
+      await operations.confirmCreate(pending.operationId, "other-owner"),
+    ).toMatchObject({ status: "invalid" });
+  });
+
+  it("does not replay after Google succeeds but the mapping cannot be saved", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      25,
+      0,
+      draft(),
+      null,
+    );
+    vi.spyOn(store, "upsertMapping").mockRejectedValueOnce(
+      new Error("Database unavailable"),
+    );
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Database unavailable");
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({ status: "uncertain" });
+    expect(gateway.createCount).toBe(1);
+  });
+
+  it("returns the saved mapping after a completion failure without another Google request", async () => {
+    const { store, gateway, operations } = serverIdSetup();
+    const pending = await operations.stageEvent(
+      OWNER,
+      "123",
+      26,
+      0,
+      draft(),
+      null,
+    );
+    vi.spyOn(store, "completePending").mockRejectedValueOnce(
+      new Error("Completion failed"),
+    );
+    await expect(
+      operations.confirmCreate(pending.operationId, OWNER),
+    ).rejects.toThrow("Completion failed");
+    expect(
+      await operations.confirmCreate(pending.operationId, OWNER),
+    ).toMatchObject({
+      status: "already-completed",
+      mapping: { googleEventId: "google-id-1" },
+    });
+    expect(gateway.createCount).toBe(1);
+  });
+});
 
 describe("calendar confirmation operations", () => {
   const clash: CalendarAgendaEvent = {

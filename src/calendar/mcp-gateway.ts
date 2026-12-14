@@ -103,6 +103,8 @@ const notFound = (error: unknown) =>
   (error.status === 404 || /not ?found|404|deleted/i.test(error.message));
 
 export class McpCalendarGateway implements CalendarGateway {
+  readonly createIdMode = "server";
+
   constructor(
     private readonly accessToken: () => Promise<string>,
     private readonly fetchImpl: Fetch = fetch,
