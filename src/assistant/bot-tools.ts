@@ -19,6 +19,9 @@ import {
 
 export type DeletableKind = "todo" | "task" | "rem" | "rep";
 
+export const CALENDAR_PREVIEW_SENT =
+  "A preview with Create/Cancel buttons was sent. Nothing is added until the user presses Create.";
+
 export interface UndoRef {
   kind: DeletableKind;
   id: number;
@@ -451,7 +454,7 @@ export async function executeBotActionTool(
           "Invalid event. Use time_range like 14:00-16:30 (or all_day true) and date as DD-MM-YYYY.",
         );
       }
-      return "A preview with Create/Cancel buttons was sent. Nothing is added until the user presses Create.";
+      return CALENDAR_PREVIEW_SENT;
     }
     case "list_calendar_events": {
       const rawDays = args.days === undefined ? 7 : Number(args.days);

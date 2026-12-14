@@ -11,6 +11,7 @@ import { cleanModelText, looksLikeToolMarkup } from "./format.js";
 import { ALL_FEATURES, toolsFor, type AssistantFeatures } from "./tools.js";
 import type { Effort } from "./effort.js";
 import { ModelTimeoutError, type CompletionOptions } from "./model-client.js";
+import { CALENDAR_PREVIEW_SENT } from "./bot-tools.js";
 
 export const MAX_TOOL_ITERATIONS = 5;
 // Tool output kept with the reply so follow-ups ("send the second one") can resolve ids.
@@ -70,16 +71,61 @@ export const UNPROCESSED_REPLY =
 export const NOT_SENT_NOTE =
   "I didn't manage to send the file this time. Please ask again.";
 
+export const NO_FRESH_CALENDAR_PREVIEWS =
+  "I couldn't send fresh calendar confirmation buttons for this request. Please try again.";
+
+function claimsCalendarPreviews(reply: string, userText: string): boolean {
+  const plain = reply.replace(/[*_`]/g, "");
+  if (
+    !/\b(?:calendar|events?)\b/i.test(userText) &&
+    !/\b(?:calendar|events?|confirmation)\b/i.test(plain) &&
+    !/\bcreate\s+buttons?\b/i.test(`${userText} ${plain}`) &&
+    !/\b(?:press|tap|click|use)\s+(?:the\s+)?create\b/i.test(plain)
+  )
+    return false;
+  if (
+    /\b(?:resend|refresh|again|expired|fresh)\b/i.test(userText) &&
+    /\b(?:use|press|tap|click)\b.{0,60}\b(?:earlier|previous|old|existing|above)\b.{0,40}\b(?:buttons?|previews?)\b/i.test(
+      plain,
+    )
+  )
+    return true;
+  return plain.split("\n").some((line) => {
+    const text = line
+      .trim()
+      .replace(/^(?:ok(?:ay)?|sure|done)[\s,!:.—–-]+/i, "");
+    return (
+      /^(?:(?:your|the|all|new|fresh|updated|calendar|event|four|\d+)\s+)*previews?\s+(?:(?:are|is|were|now|again|all|already)\s+)*(?:ready|sent|(?:prepared|created|generated)(?=\s*(?:[.!:—–-]|$)))\b/i.test(
+        text,
+      ) ||
+      /^(?:i(?:'ve| have)?\s+)?(?:sent|prepared|created|generated)\b.{0,80}\b(?:previews?|(?:create|confirmation)\s+buttons?)\b/i.test(
+        text,
+      )
+    );
+  });
+}
+
 // A reply line claiming "Sent …" when nothing was sent in this run is the
 // model guessing. Drop those lines and say plainly that nothing was sent.
+// Confirmed calendar-preview acknowledgements are checked separately, so
+// sending preview buttons isn't mistaken for an unsuccessful file send.
 export function withoutFalseSendClaims(
   reply: string,
   filesSent: boolean,
+  calendarPreviewsSent = false,
 ): string {
-  if (filesSent || !/^\s*sent\b/im.test(reply)) return reply;
+  const unconfirmed = (line: string) =>
+    /^\s*sent\b/i.test(line) &&
+    !(
+      calendarPreviewsSent &&
+      /^\s*sent\s+(?:(?:a|the|your|new|fresh|calendar|event|four|\d+)\s+)*(?:previews?|(?:create|confirmation)\s+buttons?)\b/i.test(
+        line.replace(/[*_`]/g, ""),
+      )
+    );
+  if (filesSent || !reply.split("\n").some(unconfirmed)) return reply;
   const rest = reply
     .split("\n")
-    .filter((line) => !/^\s*sent\b/i.test(line))
+    .filter((line) => !unconfirmed(line))
     .join("\n")
     .trim();
   return rest ? `${NOT_SENT_NOTE}\n\n${rest}` : NOT_SENT_NOTE;
@@ -123,6 +169,7 @@ export function systemPrompt(
     ...(features.calendar
       ? [
           "- Google Calendar: propose new events (user presses Create), timed or all-day (all_day), one-off or repeating daily, on weekdays, weekly, monthly or yearly (repeat), e.g. a birthday as an all-day yearly event; list events; delete events (user presses Delete).",
+          "Calendar confirmations expire after 15 minutes. When the user resends events or requests fresh previews, call create_calendar_event again for each requested event, using the dates and times in the current message. Earlier tool_data and assistant replies are historical; they never prove that fresh buttons were sent for this request. Only say previews are ready after successful create_calendar_event results in the current turn. Never send the user to earlier buttons instead of generating requested fresh previews.",
         ]
       : []),
     "- Daily spending: add or remove amounts for one or several dates. For 'add 58.6 to each day from 3 to 7 Dec', call log_expenditure with amounts '58.6', date and inclusive end_date. For different amounts on different days (including multiple lines), use log_expenditure_batch. There is no one-entry-per-message restriction; combine amounts for the same date and use up to 31 distinct dates per batch. Amounts are added to existing totals unless the user explicitly asks to remove them. Do not ask them to resend one message per day. Never replay an earlier successfully recorded entry as a new adjustment.",
@@ -252,6 +299,9 @@ export async function runAssistant(options: {
     userMessage(options),
   ];
   const toolOutputs: string[] = [];
+  let calendarPreviewAttempts = 0;
+  let calendarPreviewsSent = 0;
+  let calendarPreviewRepair = false;
   const toolContext = () =>
     toolOutputs.join("\n").slice(-MAX_TOOL_CONTEXT_CHARS);
   const timings: AssistantTimings = { modelMs: 0, modelCalls: 0, tools: [] };
@@ -270,7 +320,14 @@ export async function runAssistant(options: {
                 onText: (delta: string) => {
                   draft += delta;
                   const shown = cleanModelText(draft);
-                  if (!looksLikeToolMarkup(shown)) onDraft(shown);
+                  if (!looksLikeToolMarkup(shown)) {
+                    onDraft(
+                      calendarPreviewsSent === 0 &&
+                        claimsCalendarPreviews(shown, options.userText)
+                        ? ""
+                        : shown,
+                    );
+                  }
                 },
               }
             : {}),
@@ -296,7 +353,16 @@ export async function runAssistant(options: {
         timings,
       };
     }
-    const checked = withoutFalseSendClaims(reply, filesSent);
+    const truthful =
+      calendarPreviewsSent === 0 &&
+      claimsCalendarPreviews(reply, options.userText)
+        ? NO_FRESH_CALENDAR_PREVIEWS
+        : reply;
+    const checked = withoutFalseSendClaims(
+      truthful,
+      filesSent,
+      calendarPreviewsSent > 0,
+    );
     return {
       reply: checked,
       format: checked === reply ? format : "plain",
@@ -332,6 +398,29 @@ export async function runAssistant(options: {
         return result(UNPROCESSED_REPLY);
       }
       const reply = cleanModelText(message.content);
+      if (
+        claimsCalendarPreviews(reply, options.userText) &&
+        calendarPreviewsSent === 0
+      ) {
+        // One repair only, before any calendar staging attempt. Never replay a
+        // tool that might already have sent buttons or changed state.
+        if (
+          features.calendar &&
+          calendarPreviewAttempts === 0 &&
+          !calendarPreviewRepair
+        ) {
+          calendarPreviewRepair = true;
+          options.onDraft?.("");
+          messages.push({ role: "assistant", content: reply });
+          messages.push({
+            role: "user",
+            content:
+              "(Automatic note from the bot: no fresh calendar confirmation buttons have been sent in this request. The previous preview claims and tool_data are historical. If the current user requested events or fresh previews, call create_calendar_event for each requested event before replying. Use the current message's times and dates; do not invent missing details or reuse old buttons. Otherwise explain truthfully what is needed. Do not claim previews are ready without successful tool results in this turn.)",
+          });
+          continue;
+        }
+        return result(NO_FRESH_CALENDAR_PREVIEWS);
+      }
       return reply
         ? result(reply, "markdown")
         : result(fallbackReply(toolOutputs));
@@ -347,6 +436,8 @@ export async function runAssistant(options: {
     for (const call of toolCalls) {
       options.onTool?.(call.function.name);
       const started = Date.now();
+      if (call.function.name === "create_calendar_event")
+        calendarPreviewAttempts += 1;
       const output = await options.execute(
         call.function.name,
         call.function.arguments,
@@ -356,6 +447,11 @@ export async function runAssistant(options: {
         ms: Date.now() - started,
       });
       outputs.push(output);
+      if (
+        call.function.name === "create_calendar_event" &&
+        output === CALENDAR_PREVIEW_SENT
+      )
+        calendarPreviewsSent += 1;
       if (call.function.name === "send_files" && output.startsWith("Sent ")) {
         filesSent = true;
       }
