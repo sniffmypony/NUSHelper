@@ -113,6 +113,27 @@ export class DrizzleCalendarStore implements CalendarStore {
       );
   }
 
+  async guardServerAssignedCreate(
+    operationId: string,
+    ownerId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const rows = await db
+      .update(calendarPendingEvents)
+      .set({ status: "failed", updatedAt: now })
+      .where(
+        and(
+          eq(calendarPendingEvents.operationId, operationId),
+          eq(calendarPendingEvents.ownerId, ownerId),
+          eq(calendarPendingEvents.kind, "create"),
+          eq(calendarPendingEvents.status, "processing"),
+          gt(calendarPendingEvents.expiresAt, now),
+        ),
+      )
+      .returning({ operationId: calendarPendingEvents.operationId });
+    return rows.length === 1;
+  }
+
   async completePending(operationId: string, ownerId: string): Promise<void> {
     await db
       .update(calendarPendingEvents)

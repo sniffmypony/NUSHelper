@@ -13,6 +13,75 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     return { db, sql };
   }
 
+  it("durably guards server-assigned calendar creation against concurrent and stale retries", async () => {
+    const { db, sql } = await connect();
+    const { randomUUID } = await import("node:crypto");
+    const { DrizzleCalendarStore } = await import("../src/calendar/store.js");
+    const store = new DrizzleCalendarStore();
+    const operationId = randomUUID();
+    const owner = "calendar-create-guard-fixture";
+    const now = new Date();
+    try {
+      await store.createPending({
+        operationId,
+        ownerId: owner,
+        chatId: "fixture-chat",
+        messageId: 1,
+        sourceLine: 0,
+        kind: "create",
+        title: "Fixture only",
+        startDateTime: "2026-12-21T14:00:00+08:00",
+        endDateTime: "2026-12-21T17:00:00+08:00",
+        repeat: null,
+        googleEventId: null,
+        targetMappingId: null,
+        expiresAt: new Date(now.getTime() + 15 * 60_000),
+      });
+      expect(
+        await store.guardServerAssignedCreate(operationId, owner, now),
+      ).toBe(false);
+      expect(await store.claimPending(operationId, owner, now)).not.toBeNull();
+      expect(
+        await store.guardServerAssignedCreate(operationId, "other-owner", now),
+      ).toBe(false);
+      expect(
+        await store.guardServerAssignedCreate(
+          operationId,
+          owner,
+          new Date(now.getTime() + 16 * 60_000),
+        ),
+      ).toBe(false);
+      // Independent requests must race on the database's atomic transition.
+      const claims = await Promise.all([
+        store.guardServerAssignedCreate(operationId, owner, now),
+        store.guardServerAssignedCreate(operationId, owner, now),
+      ]);
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      expect((await store.getPending(operationId, owner))?.status).toBe(
+        "failed",
+      );
+      await store.releasePending(operationId, owner, now);
+      expect((await store.getPending(operationId, owner))?.status).toBe(
+        "failed",
+      );
+      expect(
+        await store.claimPending(
+          operationId,
+          owner,
+          new Date(now.getTime() + 3 * 60_000),
+        ),
+      ).toBeNull();
+      await store.completePending(operationId, owner);
+      expect((await store.getPending(operationId, owner))?.status).toBe(
+        "completed",
+      );
+    } finally {
+      await db.execute(
+        sql`delete from calendar_pending_events where operation_id = ${operationId}`,
+      );
+    }
+  });
+
   async function renewalFixture(
     run: (
       fixture: Awaited<ReturnType<typeof renewalConnection>>,

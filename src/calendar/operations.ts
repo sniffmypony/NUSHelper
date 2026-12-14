@@ -18,7 +18,7 @@ export type ConfirmResult =
     }
   | { status: "deleted" | "already-deleted" }
   | { status: "conflict"; operationId: string; message: string }
-  | { status: "expired" | "processing" | "invalid" };
+  | { status: "expired" | "processing" | "invalid" | "uncertain" };
 
 function deterministicEventId(
   ownerId: string,
@@ -78,13 +78,15 @@ export class CalendarOperations {
       repeat: event.repeat,
       googleEventId:
         existingMapping?.googleEventId ??
-        deterministicEventId(
-          ownerId,
-          chatId,
-          messageId,
-          sourceLine,
-          operationId,
-        ),
+        (this.gateway.createIdMode === "server"
+          ? null
+          : deterministicEventId(
+              ownerId,
+              chatId,
+              messageId,
+              sourceLine,
+              operationId,
+            )),
       targetMappingId:
         existingMapping?.status === "active" ? existingMapping.id : null,
       expiresAt: new Date(this.now().getTime() + PENDING_TTL_MS),
@@ -135,6 +137,21 @@ export class CalendarOperations {
   ): Promise<ConfirmResult> {
     const row = await this.store.getPending(operationId, ownerId);
     if (!row) return { status: "invalid" };
+    // A server-assigned create may have succeeded even when its response or
+    // local completion failed. Never replay it, even after the preview expires.
+    if (row.status === "failed" && row.kind === "create") {
+      const mapping = await this.store.findMappingBySource(
+        ownerId,
+        row.chatId,
+        row.messageId,
+        row.sourceLine,
+      );
+      if (mapping?.status === "active") {
+        await this.store.completePending(operationId, ownerId);
+        return { status: "already-completed", mapping };
+      }
+      return { status: "uncertain" };
+    }
     if (row.expiresAt <= this.now()) return { status: "expired" };
     if (row.status === "processing") return { status: "processing" };
     if (row.status === "completed") {
@@ -159,9 +176,13 @@ export class CalendarOperations {
     allowConflicts = false,
   ): Promise<ConfirmResult> {
     const now = this.now();
+    const serverAssignedId = this.gateway.createIdMode === "server";
     const pending = await this.store.claimPending(operationId, ownerId, now);
     if (!pending) return this.unavailableResult(operationId, ownerId);
-    if (pending.kind !== "create" || !pending.googleEventId) {
+    if (
+      pending.kind !== "create" ||
+      (!serverAssignedId && !pending.googleEventId)
+    ) {
       await this.store.releasePending(operationId, ownerId, now);
       return { status: "invalid" };
     }
@@ -183,7 +204,11 @@ export class CalendarOperations {
         await this.store.completePending(operationId, ownerId);
         return { status: "invalid" };
       }
-      let googleEvent = await this.gateway.get(pending.googleEventId);
+      // Google's MCP server cannot look up an id the bot invented locally:
+      // unlike REST, create_event doesn't accept that id in the first place.
+      let googleEvent = serverAssignedId
+        ? null
+        : await this.gateway.get(pending.googleEventId!);
       if (!googleEvent && !allowConflicts) {
         const conflicts = await findCalendarConflicts(this.gateway, event);
         if (conflicts.length) {
@@ -195,13 +220,24 @@ export class CalendarOperations {
           };
         }
       }
-      googleEvent ??= await this.gateway.create(
-        pending.googleEventId,
-        event,
-        pending.operationId,
-        pending.chatId,
-        pending.messageId,
-      );
+      if (!googleEvent) {
+        if (
+          serverAssignedId &&
+          !(await this.store.guardServerAssignedCreate(
+            operationId,
+            ownerId,
+            this.now(),
+          ))
+        )
+          return this.unavailableResult(operationId, ownerId);
+        googleEvent = await this.gateway.create(
+          pending.googleEventId ?? "",
+          event,
+          pending.operationId,
+          pending.chatId,
+          pending.messageId,
+        );
+      }
       const mapping = await this.store.upsertMapping({
         ownerId,
         chatId: pending.chatId,

@@ -82,6 +82,9 @@ export type CalendarAgendaEvent = {
 );
 
 export interface CalendarGateway {
+  // REST accepts an id before creation; MCP only returns Google's chosen id
+  // after creation. Omitted means client-assigned, for existing gateways.
+  readonly createIdMode?: "client" | "server";
   checkReadable(): Promise<void>;
   listRange(timeMin: string, timeMax: string): Promise<CalendarAgendaEvent[]>;
   get(eventId: string): Promise<StoredGoogleEvent | null>;
@@ -121,6 +124,13 @@ export interface CalendarStore {
     ownerId: string,
     now: Date,
   ): Promise<void>;
+  // Persist a non-replayable attempt BEFORE a server-assigned-id create.
+  // Uses the existing `failed` status until the completed mapping is saved.
+  guardServerAssignedCreate(
+    operationId: string,
+    ownerId: string,
+    now: Date,
+  ): Promise<boolean>;
   completePending(operationId: string, ownerId: string): Promise<void>;
   cancelPending(
     operationId: string,

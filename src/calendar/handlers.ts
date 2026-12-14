@@ -175,6 +175,13 @@ async function replyForResult(
     await removeKeyboard(ctx);
     return ctx.reply("This event is already deleted.", QUIET);
   }
+  if (result.status === "uncertain") {
+    await removeKeyboard(ctx);
+    return ctx.reply(
+      "Creation has already been attempted for this request. I won't send it again because it could create a duplicate. Check Google Calendar before sending a new request.",
+      QUIET,
+    );
+  }
   if (result.status === "expired")
     return ctx.reply(
       "This confirmation has expired. Send the event again.",
