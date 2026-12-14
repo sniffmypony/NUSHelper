@@ -413,9 +413,9 @@ export async function runAssistant(options: {
           options.onDraft?.("");
           messages.push({ role: "assistant", content: reply });
           messages.push({
-            role: "system",
+            role: "user",
             content:
-              "No fresh calendar confirmation buttons have been sent in this request. The previous preview claims and tool_data are historical. If the current user requested events or fresh previews, call create_calendar_event for each requested event before replying. Use the current message's times and dates; do not invent missing details or reuse old buttons. Otherwise explain truthfully what is needed. Do not claim previews are ready without successful tool results in this turn.",
+              "(Automatic note from the bot: no fresh calendar confirmation buttons have been sent in this request. The previous preview claims and tool_data are historical. If the current user requested events or fresh previews, call create_calendar_event for each requested event before replying. Use the current message's times and dates; do not invent missing details or reuse old buttons. Otherwise explain truthfully what is needed. Do not claim previews are ready without successful tool results in this turn.)",
           });
           continue;
         }
