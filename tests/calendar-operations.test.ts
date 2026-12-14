@@ -212,6 +212,8 @@ describe("confirming December plans through stateless Calendar MCP", () => {
         const request = JSON.parse(String(init?.body));
         if (
           request.method !== "tools/call" ||
+          new Headers(init?.headers).get("MCP-Method") !== request.method ||
+          new Headers(init?.headers).get("MCP-Name") !== request.params?.name ||
           new Headers(init?.headers).get("MCP-Protocol-Version") !==
             "2026-07-28" ||
           request.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !==

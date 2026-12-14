@@ -52,6 +52,18 @@ function refusal(
   const reason = Array.isArray(info.details)
     ? info.details.map((detail) => detail?.reason).join(" ")
     : "";
+  if (info.code === -32020)
+    return new CalendarMcpError(
+      "Google rejected NUSHelper's request headers before executing the calendar action. This is a bot integration error.",
+      status,
+      fromTool,
+    );
+  if (info.code === -32022)
+    return new CalendarMcpError(
+      "Google rejected NUSHelper's protocol version before executing the calendar action. This is a bot integration error.",
+      status,
+      fromTool,
+    );
   if (
     info.code === -32021 ||
     /MissingRequiredClientCapability/.test(reason) ||
@@ -160,6 +172,10 @@ export async function callCalendarTool(
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": PROTOCOL_VERSION,
+        // Required HTTP routing metadata in MCP 2026-07-28 (SEP-2243).
+        // Google rejects missing/mismatched values with -32020 before auth.
+        "MCP-Method": "tools/call",
+        "MCP-Name": name,
         "Accept-Language": "en-SG, en;q=0.9",
       },
       body: JSON.stringify({

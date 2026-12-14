@@ -13,7 +13,27 @@ function fakeServer(toolReply: unknown) {
 }
 
 describe("calling Google's Calendar MCP server", () => {
+  it.each([
+    "list_events",
+    "get_event",
+    "create_event",
+    "update_event",
+    "delete_event",
+  ])("binds the routing headers to the actual %s call", async (name) => {
+    const server = fakeServer({ resultType: "complete", content: [] });
+    await callCalendarTool(name, {}, "test-access", server);
+    expect(server).toHaveBeenCalledTimes(1);
+    const [, init] = server.mock.calls[0];
+    const headers = new Headers(init?.headers);
+    const body = JSON.parse(String(init?.body));
+    expect(headers.get("MCP-Method")).toBe(body.method);
+    expect(headers.get("MCP-Name")).toBe(body.params.name);
+    expect(headers.get("MCP-Name")).toBe(name);
+  });
+
   it("uses Google's stateless 2026 protocol without an initialize session", async () => {
+    // Live Google response on 14 Dec 2026: missing routing headers are
+    // rejected with -32020 before authentication, even on anonymous reads.
     const server = vi.fn<typeof fetch>(async (_url, init) => {
       const message = JSON.parse(String(init?.body));
       const headers = new Headers(init?.headers);
@@ -21,13 +41,20 @@ describe("calling Google's Calendar MCP server", () => {
       if (
         message.method !== "tools/call" ||
         headers.get("MCP-Protocol-Version") !== "2026-07-28" ||
+        headers.get("MCP-Method") !== message.method ||
+        headers.get("MCP-Name") !== message.params.name ||
         meta?.["io.modelcontextprotocol/protocolVersion"] !== "2026-07-28" ||
         meta?.["io.modelcontextprotocol/clientInfo"]?.name !== "nushelper" ||
         !meta?.["io.modelcontextprotocol/clientCapabilities"]
       ) {
-        return new Response("Unsupported stateful initialization", {
-          status: 400,
-        });
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32020, message: "Header mismatch" },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
       }
       return new Response(
         JSON.stringify({
@@ -159,6 +186,39 @@ describe("calling Google's Calendar MCP server", () => {
     ).rejects.toThrow("additional approval");
     expect(server).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [-32020, "request headers"],
+    [-32022, "protocol version"],
+  ])(
+    "explains transport error %s without exposing upstream data or replaying a write",
+    async (code, explanation) => {
+      const server = vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 2,
+              error: {
+                code,
+                message:
+                  "Upstream detail with Bearer secret-token and personal data",
+              },
+            }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          ),
+      );
+      const error = await callCalendarTool(
+        "create_event",
+        {},
+        "secret-token",
+        server,
+      ).catch((failure: Error) => failure);
+      expect(String(error)).toContain(explanation);
+      expect(String(error)).not.toMatch(/secret-token|personal data/);
+      expect(server).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([400, 403, 429, 500])(
     "keeps HTTP %s failures private and never replays a write",
