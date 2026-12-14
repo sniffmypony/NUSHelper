@@ -161,6 +161,8 @@ describe("the assistant's Google sign-in on the website", () => {
       const message = JSON.parse(String(init?.body));
       if (
         message.method !== "tools/call" ||
+        new Headers(init?.headers).get("MCP-Method") !== message.method ||
+        new Headers(init?.headers).get("MCP-Name") !== message.params?.name ||
         message.params?._meta?.["io.modelcontextprotocol/protocolVersion"] !==
           "2026-07-28"
       )
