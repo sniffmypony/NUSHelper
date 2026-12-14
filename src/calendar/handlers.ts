@@ -220,7 +220,9 @@ export async function stageCalendarMessage(
   }
   if (!isCalendarConfigured()) {
     await ctx.reply(CALENDAR_NOT_SET_UP);
-    return true;
+    // Typed input was handled, but an assistant tool must not report that a
+    // confirmation preview was sent when Calendar isn't configured.
+    return !viaAssistant;
   }
 
   const chatId = String(ctx.chat?.id ?? "");
@@ -232,7 +234,7 @@ export async function stageCalendarMessage(
     sourceLine,
   );
   const pending = await (
-    await operations()
+    await operations(viaAssistant)
   ).stageEvent(ownerId, chatId, messageId, sourceLine, parsed.event, existing);
   const isUpdate = pending.kind === "update";
   await ctx.reply(
