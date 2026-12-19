@@ -18,9 +18,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AnimatePresence,
+  LayoutGroup,
+  m,
+  useReducedMotion,
+} from "motion/react";
 import { api } from "../api";
 import { ICON } from "../components/icons";
-import { Shake } from "../components/motion";
+import { DUR, EASE_IN, SPRING, Shake } from "../components/motion";
 import {
   EmptyState,
   LoadError,
@@ -84,6 +90,8 @@ const PAYMENT_STATUS: Record<string, string> = {
 const isWaiting = (payment: ApplePayPayment) =>
   payment.status === "awaiting_ok" || payment.status === "awaiting_sgd";
 
+type PaymentAction = { id: number; animate: boolean };
+
 // Payments recorded automatically (Apple Pay, bank emails): Undo while one
 // counts; Count it or Skip while a bank payment waits for an answer.
 function PaymentList({
@@ -91,22 +99,37 @@ function PaymentList({
   payments,
   onChanged,
   showDate = false,
+  onAction,
 }: {
   title?: string;
   payments: ApplePayPayment[];
   onChanged: () => void;
   // The waiting list across the month: the date goes under the name.
   showDate?: boolean;
+  onAction?: (action: PaymentAction) => void;
 }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [action, setAction] = useState<PaymentAction | null>(null);
+  const reduceMotion = useReducedMotion();
+  const resolved = useRef(new Set<number>());
   if (payments.length === 0) return null;
 
   const act = async (payment: ApplePayPayment, path: string) => {
+    if (resolved.current.has(payment.id)) return;
     setBusy(payment.id);
     setError(null);
     try {
       await api(path, { method: "POST" });
+      // Wait for confirmation from the server before animating a removal.
+      // Only Count it is opted in; other dismissal actions remain unchanged.
+      const next = {
+        id: payment.id,
+        animate: showDate && path.endsWith("/count"),
+      };
+      if (showDate) resolved.current.add(payment.id);
+      setAction(next);
+      onAction?.(next);
       onChanged();
     } catch (failure) {
       setError(errorText(failure));
@@ -124,93 +147,123 @@ function PaymentList({
         </p>
       )}
       <ul className="divide-y divide-line rounded-lg bg-surface">
-        {payments.map((payment) => {
-          const counted = payment.status === "counted";
-          const waiting = isWaiting(payment);
-          const via =
-            payment.source === "email"
-              ? payment.kind || "Bank email"
-              : "Apple Pay";
-          return (
-            <li
-              key={payment.id}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-sm"
-            >
-              {!showDate && (
-                <span className="shrink-0 tabular-nums text-muted">
-                  {payment.time}
+        <AnimatePresence initial={false} custom={action} propagate>
+          {payments.map((payment) => {
+            const counted = payment.status === "counted";
+            const waiting = isWaiting(payment);
+            const via =
+              payment.source === "email"
+                ? payment.kind || "Bank email"
+                : "Apple Pay";
+            return (
+              <m.li
+                key={payment.id}
+                layout={action?.animate && !reduceMotion ? "position" : false}
+                initial={false}
+                animate={{ opacity: 1, x: 0 }}
+                exit="dismissed"
+                variants={{
+                  dismissed: (lastAction: PaymentAction | null) => {
+                    const slide =
+                      lastAction?.animate && lastAction.id === payment.id;
+                    return {
+                      opacity: 0,
+                      x: slide && !reduceMotion ? 48 : 0,
+                      pointerEvents: "none",
+                      transition: {
+                        duration: slide
+                          ? reduceMotion
+                            ? DUR.fast
+                            : DUR.base
+                          : 0,
+                        ease: EASE_IN,
+                      },
+                    };
+                  },
+                }}
+                transition={SPRING.snap}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-sm"
+              >
+                {!showDate && (
+                  <span className="shrink-0 tabular-nums text-muted">
+                    {payment.time}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 basis-48 break-words">
+                  <span
+                    className={
+                      counted || waiting
+                        ? "font-medium"
+                        : "text-muted line-through"
+                    }
+                  >
+                    {payment.merchant || via}
+                  </span>
+                  <span
+                    className={`text-xs text-muted ${showDate ? "block" : "ml-1.5"}`}
+                  >
+                    {[
+                      showDate &&
+                        `${formatDay(payment.date, { day: "numeric", month: "short" })}, ${payment.time}`,
+                      payment.merchant && via,
+                      payment.card,
+                      payment.readByAi && "read by AI",
+                      // The waiting list's title already says it's waiting.
+                      !counted &&
+                        !showDate &&
+                        (PAYMENT_STATUS[payment.status] ?? payment.status),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
                 </span>
-              )}
-              <span className="min-w-0 flex-1 basis-48 break-words">
-                <span
-                  className={
-                    counted || waiting
-                      ? "font-medium"
-                      : "text-muted line-through"
-                  }
-                >
-                  {payment.merchant || via}
+                <span className="tabular-nums">
+                  {payment.cents !== null
+                    ? formatMoney(payment.cents)
+                    : payment.amountText}
                 </span>
-                <span
-                  className={`text-xs text-muted ${showDate ? "block" : "ml-1.5"}`}
-                >
-                  {[
-                    showDate &&
-                      `${formatDay(payment.date, { day: "numeric", month: "short" })}, ${payment.time}`,
-                    payment.merchant && via,
-                    payment.card,
-                    payment.readByAi && "read by AI",
-                    // The waiting list's title already says it's waiting.
-                    !counted &&
-                      !showDate &&
-                      (PAYMENT_STATUS[payment.status] ?? payment.status),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </span>
-              <span className="tabular-nums">
-                {payment.cents !== null
-                  ? formatMoney(payment.cents)
-                  : payment.amountText}
-              </span>
-              {counted && (
-                <Button
-                  variant="quiet"
-                  disabled={busy !== null}
-                  onClick={() =>
-                    void act(payment, `applepay/${payment.id}/undo`)
-                  }
-                >
-                  Undo
-                </Button>
-              )}
-              {waiting && (
-                <span className="ml-auto flex gap-1.5">
-                  {payment.status === "awaiting_ok" && (
-                    <Button
-                      disabled={busy !== null}
-                      onClick={() =>
-                        void act(payment, `payments/${payment.id}/count`)
-                      }
-                    >
-                      Count it
-                    </Button>
-                  )}
+                {counted && (
                   <Button
                     variant="quiet"
                     disabled={busy !== null}
                     onClick={() =>
-                      void act(payment, `payments/${payment.id}/skip`)
+                      void act(payment, `applepay/${payment.id}/undo`)
                     }
                   >
-                    Skip
+                    Undo
                   </Button>
-                </span>
-              )}
-            </li>
-          );
-        })}
+                )}
+                {waiting && (
+                  <span className="ml-auto flex gap-1.5">
+                    {payment.status === "awaiting_ok" && (
+                      <Button
+                        disabled={
+                          busy !== null || resolved.current.has(payment.id)
+                        }
+                        onClick={() =>
+                          void act(payment, `payments/${payment.id}/count`)
+                        }
+                      >
+                        Count it
+                      </Button>
+                    )}
+                    <Button
+                      variant="quiet"
+                      disabled={
+                        busy !== null || resolved.current.has(payment.id)
+                      }
+                      onClick={() =>
+                        void act(payment, `payments/${payment.id}/skip`)
+                      }
+                    >
+                      Skip
+                    </Button>
+                  </span>
+                )}
+              </m.li>
+            );
+          })}
+        </AnimatePresence>
       </ul>
       {error && <Notice tone="error">{error}</Notice>}
     </div>
@@ -618,6 +671,16 @@ const weekdayContext = (date: string, today: string): string => {
 };
 
 export function SpendingPage() {
+  // Keep the chart's layout in sync when the final waiting row exits.
+  return (
+    <LayoutGroup>
+      <SpendingContent />
+    </LayoutGroup>
+  );
+}
+
+function SpendingContent() {
+  const reduceMotion = useReducedMotion();
   const today = todayIso();
   const thisMonth = today.slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
@@ -625,6 +688,9 @@ export function SpendingPage() {
   const [data, setData] = useState<SpendingMonth | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [paymentAction, setPaymentAction] = useState<PaymentAction | null>(
+    null,
+  );
   // Bumped by Add expense, so the editor re-opens with the cursor in it.
   const [focusRequest, setFocusRequest] = useState(0);
 
@@ -785,22 +851,55 @@ export function SpendingPage() {
             )}
           </div>
 
-          {data.applePay.some(isWaiting) && (
-            <Panel
-              title="Waiting for your answer"
-              description="Bank payments aren't counted until you say so. Send the S$ amount of a foreign payment on Telegram."
-            >
-              <div className="px-5 pb-4">
-                <PaymentList
-                  payments={data.applePay.filter(isWaiting)}
-                  onChanged={load}
-                  showDate
-                />
-              </div>
-            </Panel>
-          )}
+          <AnimatePresence initial={false} custom={paymentAction}>
+            {data.applePay.some(isWaiting) && (
+              <m.div
+                key="waiting-payments"
+                className="overflow-hidden"
+                exit="dismissed"
+                variants={{
+                  dismissed: (lastAction: PaymentAction | null) => ({
+                    opacity: 0,
+                    transition: {
+                      duration:
+                        lastAction?.animate &&
+                        data.applePay.some(
+                          (payment) =>
+                            isWaiting(payment) && payment.id === lastAction.id,
+                        )
+                          ? reduceMotion
+                            ? DUR.fast
+                            : DUR.base
+                          : 0,
+                      ease: EASE_IN,
+                    },
+                  }),
+                }}
+              >
+                <Panel
+                  title="Waiting for your answer"
+                  description="Bank payments aren't counted until you say so. Send the S$ amount of a foreign payment on Telegram."
+                >
+                  <div className="px-5 pb-4">
+                    <PaymentList
+                      payments={data.applePay.filter(isWaiting)}
+                      onChanged={load}
+                      onAction={setPaymentAction}
+                      showDate
+                    />
+                  </div>
+                </Panel>
+              </m.div>
+            )}
+          </AnimatePresence>
 
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <m.div
+            layout={
+              paymentAction?.animate && !reduceMotion ? "position" : false
+            }
+            transition={SPRING.snap}
+            className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]"
+          >
             <Panel title="Daily spending" description="Tap a day to change it.">
               <div className="px-5 pb-4">
                 {data.recordedDays === 0 ? (
@@ -863,7 +962,7 @@ export function SpendingPage() {
                 </ul>
               </Panel>
             )}
-          </div>
+          </m.div>
 
           <Panel
             title="Day by day"
