@@ -9,6 +9,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { AnimatePresence, LayoutGroup, m } from "motion/react";
 import { api } from "../api";
 import {
   CATEGORY,
@@ -22,7 +23,11 @@ import { useConfirm } from "../components/dialog";
 import { useFeedback, useRemovable } from "../components/feedback";
 import { FeatureOff } from "../components/FeatureOff";
 import { ICON } from "../components/icons";
-import { Tooltip } from "../components/motion";
+import {
+  DismissibleRow,
+  Tooltip,
+  useDismissMotion,
+} from "../components/motion";
 import { LoadError, Skeleton, errorText, useLoad } from "../components/page";
 import { Segmented } from "../components/Segmented";
 import {
@@ -264,7 +269,7 @@ function Row({
   children?: ReactNode;
 }) {
   return (
-    <li className="py-2">
+    <DismissibleRow className="py-2">
       <div className="flex items-start gap-3">
         <span
           className={`tnum w-11 shrink-0 pt-0.5 text-right text-[13px] font-semibold ${muted ? "text-faint" : "text-ink"}`}
@@ -290,21 +295,27 @@ function Row({
         )}
       </div>
       {children}
-    </li>
+    </DismissibleRow>
   );
 }
 
-function DayPanel({
-  date,
-  day,
-  loading,
-  onChanged,
-}: {
+type DayPanelProps = {
   date: string;
   day: CalendarDay | undefined;
   loading: boolean;
   onChanged: () => void;
-}) {
+};
+
+function DayPanel(props: DayPanelProps) {
+  return (
+    <LayoutGroup>
+      <DayPanelContent {...props} />
+    </LayoutGroup>
+  );
+}
+
+function DayPanelContent({ date, day, loading, onChanged }: DayPanelProps) {
+  const containerMotion = useDismissMotion(0);
   const { calendar: calendarOn } = useFeatures();
   const confirm = useConfirm();
   const { show } = useFeedback();
@@ -685,22 +696,33 @@ function DayPanel({
         </div>
       </header>
 
-      <div key={date} className="animate-fade border-t border-line px-4">
+      <div
+        key={date}
+        className="animate-fade overflow-x-clip border-t border-line px-4"
+      >
         {loading ? (
           <div aria-busy="true" className="space-y-3 py-4">
             <Skeleton className="h-4 w-3/4" />
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-4 w-2/3" />
           </div>
-        ) : entries.length === 0 ? (
-          <p className="flex items-center gap-2 py-4 text-sm text-faint">
-            <CalendarX2 {...ICON} />
-            Nothing on this day.
-          </p>
         ) : (
-          <ul className="divide-y divide-line">
-            {entries.map((entry) => entry.node)}
-          </ul>
+          <>
+            <ul className="divide-y divide-line">
+              <AnimatePresence initial={false}>
+                {entries.map((entry) => entry.node)}
+              </AnimatePresence>
+            </ul>
+            {entries.length === 0 && (
+              <m.p
+                {...containerMotion}
+                className="flex items-center gap-2 py-4 text-sm text-faint"
+              >
+                <CalendarX2 {...ICON} />
+                Nothing on this day.
+              </m.p>
+            )}
+          </>
         )}
       </div>
 

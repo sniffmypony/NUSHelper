@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { AnimatePresence, LayoutGroup, m } from "motion/react";
 import {
   ArrowUp,
   CalendarPlus,
@@ -42,7 +43,13 @@ import { useConfirm } from "../components/dialog";
 import { FeatureOff } from "../components/FeatureOff";
 import { ICON } from "../components/icons";
 import { Logo } from "../components/Logo";
-import { Shake, SwapIcon, Tooltip } from "../components/motion";
+import {
+  DismissibleRow,
+  Shake,
+  SwapIcon,
+  Tooltip,
+  useDismissMotion,
+} from "../components/motion";
 import { Skeleton, errorText } from "../components/page";
 import {
   Badge,
@@ -313,6 +320,7 @@ function ChatList({
   onSearch: (value: string) => void;
   onNew: () => void;
 }) {
+  const containerMotion = useDismissMotion(0);
   const groups = chats
     ? [
         { name: "Pinned", items: chats.filter((chat) => chat.pinned) },
@@ -345,54 +353,65 @@ function ChatList({
           className="pl-9"
         />
       </div>
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-4">
+      <div className="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1 pb-4">
         {chats === null ? (
           <div aria-busy="true" className="space-y-2 pt-1">
             {[0, 1, 2].map((index) => (
               <Skeleton key={index} className="h-9" />
             ))}
           </div>
-        ) : chats.length === 0 ? (
-          <p className="px-2 text-sm text-faint">
-            {search ? "No chats match." : "No chats yet."}
-          </p>
         ) : (
-          groups.map((group) => (
-            <section key={group.name} className="mb-3">
-              <h2 className="px-2 pb-1 text-xs font-semibold tracking-[0.06em] text-muted uppercase">
-                {group.name}
-              </h2>
-              <ul className="space-y-0.5">
-                {group.items.map((chat) => {
-                  const active = chat.id === activeId;
-                  return (
-                    <li key={chat.id}>
-                      <a
-                        href={`/chat/${chat.id}`}
-                        aria-current={active ? "page" : undefined}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          navigate(`/chat/${chat.id}`);
-                        }}
-                        className={`flex min-h-10 items-center gap-2 rounded-lg px-2.5 text-sm transition-[transform,background-color,color] duration-[var(--dur-fast)] ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${
-                          active
-                            ? "border border-line bg-surface font-medium text-ink"
-                            : "text-muted hover:bg-hover hover:text-ink"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {chat.title}
-                        </span>
-                        <span className="tnum shrink-0 text-xs text-faint">
-                          {shortDate(chat.updatedAt)}
-                        </span>
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ))
+          <>
+            <AnimatePresence initial={false}>
+              {groups.map((group) => (
+                <m.section
+                  {...containerMotion}
+                  key={group.name}
+                  className="mb-3"
+                >
+                  <h2 className="px-2 pb-1 text-xs font-semibold tracking-[0.06em] text-muted uppercase">
+                    {group.name}
+                  </h2>
+                  <ul className="space-y-0.5">
+                    <AnimatePresence initial={false} propagate>
+                      {group.items.map((chat) => {
+                        const active = chat.id === activeId;
+                        return (
+                          <DismissibleRow key={chat.id}>
+                            <a
+                              href={`/chat/${chat.id}`}
+                              aria-current={active ? "page" : undefined}
+                              onClick={(event) => {
+                                event.preventDefault();
+                                navigate(`/chat/${chat.id}`);
+                              }}
+                              className={`flex min-h-10 items-center gap-2 rounded-lg px-2.5 text-sm transition-[transform,background-color,color] duration-[var(--dur-fast)] ease-out active:scale-[0.98] motion-reduce:active:scale-100 ${
+                                active
+                                  ? "border border-line bg-surface font-medium text-ink"
+                                  : "text-muted hover:bg-hover hover:text-ink"
+                              }`}
+                            >
+                              <span className="min-w-0 flex-1 truncate">
+                                {chat.title}
+                              </span>
+                              <span className="tnum shrink-0 text-xs text-faint">
+                                {shortDate(chat.updatedAt)}
+                              </span>
+                            </a>
+                          </DismissibleRow>
+                        );
+                      })}
+                    </AnimatePresence>
+                  </ul>
+                </m.section>
+              ))}
+            </AnimatePresence>
+            {chats.length === 0 && (
+              <m.p {...containerMotion} className="px-2 text-sm text-faint">
+                {search ? "No chats match." : "No chats yet."}
+              </m.p>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -625,6 +644,14 @@ function Title({
 }
 
 export function ChatPage({ path }: { path: string }) {
+  return (
+    <LayoutGroup>
+      <ChatContent path={path} />
+    </LayoutGroup>
+  );
+}
+
+function ChatContent({ path }: { path: string }) {
   const match = /^\/chat\/(\d+)/.exec(path);
   const activeId = match ? Number(match[1]) : null;
   const confirm = useConfirm();
@@ -796,6 +823,9 @@ export function ChatPage({ path }: { path: string }) {
     if (!ok) return;
     try {
       await api(`chats/${chat.id}`, { method: "DELETE" });
+      setChats(
+        (current) => current?.filter((item) => item.id !== chat.id) ?? null,
+      );
       navigate("/chat");
       loadList(search);
     } catch (failure) {
@@ -806,7 +836,6 @@ export function ChatPage({ path }: { path: string }) {
   return (
     <div className="flex min-h-0 flex-1 md:gap-6">
       <aside
-        key={activeId === null ? "list" : "list-hidden"}
         aria-label="Chats"
         className={`w-full shrink-0 md:block md:w-64 md:border-r md:border-line md:pr-5 ${activeId === null ? "block" : "hidden"} ${slide === "left" ? "max-md:animate-slide-from-left" : ""}`}
       >
