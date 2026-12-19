@@ -1,5 +1,18 @@
 import { ChevronRight } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  m,
+  useIsPresent,
+  useReducedMotion,
+  type HTMLMotionProps,
+} from "motion/react";
 import { ICON } from "./icons";
 
 // Motion pieces (web/DESIGN.md §5). CSS handles hover, press and simple
@@ -18,6 +31,42 @@ export const SPRING = {
 export const DUR = { fast: 0.12, base: 0.18, slow: 0.24, space: 0.32 };
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 export const EASE_IN = [0.5, 0, 0.75, 0] as const;
+
+// Lists share the same exit and layout timing. Containers use slide=0 so
+// their final row can finish its own exit before the section disappears.
+export function useDismissMotion(slide = 48) {
+  const reduce = useReducedMotion();
+  return {
+    layout: reduce ? (false as const) : ("position" as const),
+    initial: { opacity: 0, x: 0 },
+    animate: { opacity: 1, x: 0 },
+    exit: {
+      opacity: 0,
+      x: reduce ? 0 : slide,
+      transition: { duration: reduce ? DUR.fast : DUR.base, ease: EASE_IN },
+    },
+    transition: {
+      layout: SPRING.snap,
+      default: { duration: reduce ? DUR.fast : DUR.base },
+    },
+  };
+}
+
+export const DismissibleRow = forwardRef<HTMLLIElement, HTMLMotionProps<"li">>(
+  function DismissibleRow(props, ref) {
+    const motion = useDismissMotion();
+    const present = useIsPresent();
+    return (
+      <m.li
+        ref={ref}
+        {...motion}
+        {...props}
+        inert={!present || props.inert}
+        aria-hidden={!present ? true : props["aria-hidden"]}
+      />
+    );
+  },
+);
 
 export const reducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;

@@ -1,9 +1,10 @@
 import { Cake, Check, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, LayoutGroup, m } from "motion/react";
 import { api } from "../api";
 import { ICON } from "./icons";
 import { useRemovable } from "./feedback";
-import { Shake, Tooltip } from "./motion";
+import { DismissibleRow, Shake, Tooltip, useDismissMotion } from "./motion";
 import { Empty, Skeleton, errorText } from "./page";
 import { Badge, Button, IconButton, Notice, Panel, Textarea } from "./ui";
 
@@ -52,6 +53,7 @@ Charlie, 29 Feb`;
 // Tasks → Birthdays: yearly all-day events in Google Calendar, added a
 // batch at a time from pasted lines (checked first), each with a reminder.
 export function Birthdays() {
+  const containerMotion = useDismissMotion(0);
   const [list, setList] = useState<{
     configured: boolean;
     birthdays: Birthday[];
@@ -141,55 +143,63 @@ export function Birthdays() {
           <Notice tone="info">
             Set up Google Calendar in Settings to add birthdays.
           </Notice>
-        ) : birthdays.length === 0 ? (
-          <Empty>No birthdays yet.</Empty>
         ) : (
-          <div>
-            <ul className="-mx-1 divide-y divide-line">
-              {shown.map((birthday) => (
-                <li
-                  key={birthday.id}
-                  className="flex items-center gap-3 px-1 py-1.5"
-                >
-                  <Cake {...ICON} className="shrink-0 text-muted" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">
-                      {birthday.name}
-                    </p>
-                    <p className="tnum text-[13px] text-muted">
-                      {dayMonth(birthday.date)}
-                      {birthday.turns !== null && ` · turns ${birthday.turns}`}
-                    </p>
-                  </div>
-                  {birthday.daysUntil <= 7 ? (
-                    <Badge tone="now">{when(birthday.daysUntil)}</Badge>
-                  ) : (
-                    <span className="tnum shrink-0 text-[13px] text-muted">
-                      {when(birthday.daysUntil)}
-                    </span>
-                  )}
-                  <Tooltip label="Remove">
-                    <IconButton
-                      label={`Remove ${birthday.name}'s birthday`}
-                      disabled={busy}
-                      onClick={() => remove(birthday)}
+          <LayoutGroup>
+            <div className="overflow-x-clip">
+              <ul className="-mx-1 divide-y divide-line">
+                <AnimatePresence initial={false}>
+                  {shown.map((birthday) => (
+                    <DismissibleRow
+                      key={birthday.id}
+                      className="flex items-center gap-3 px-1 py-1.5"
                     >
-                      <Trash2 {...ICON} />
-                    </IconButton>
-                  </Tooltip>
-                </li>
-              ))}
-            </ul>
-            {birthdays.length > FIRST && (
-              <button
-                type="button"
-                className="mt-1 inline-flex h-9 items-center rounded-lg px-1 text-sm font-medium text-accent-text hover:underline"
-                onClick={() => setShowAll(!showAll)}
-              >
-                {showAll ? "Show fewer" : `Show all ${birthdays.length}`}
-              </button>
-            )}
-          </div>
+                      <Cake {...ICON} className="shrink-0 text-muted" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">
+                          {birthday.name}
+                        </p>
+                        <p className="tnum text-[13px] text-muted">
+                          {dayMonth(birthday.date)}
+                          {birthday.turns !== null &&
+                            ` · turns ${birthday.turns}`}
+                        </p>
+                      </div>
+                      {birthday.daysUntil <= 7 ? (
+                        <Badge tone="now">{when(birthday.daysUntil)}</Badge>
+                      ) : (
+                        <span className="tnum shrink-0 text-[13px] text-muted">
+                          {when(birthday.daysUntil)}
+                        </span>
+                      )}
+                      <Tooltip label="Remove">
+                        <IconButton
+                          label={`Remove ${birthday.name}'s birthday`}
+                          disabled={busy}
+                          onClick={() => remove(birthday)}
+                        >
+                          <Trash2 {...ICON} />
+                        </IconButton>
+                      </Tooltip>
+                    </DismissibleRow>
+                  ))}
+                </AnimatePresence>
+              </ul>
+              {birthdays.length === 0 && (
+                <m.div {...containerMotion}>
+                  <Empty>No birthdays yet.</Empty>
+                </m.div>
+              )}
+              {birthdays.length > FIRST && (
+                <button
+                  type="button"
+                  className="mt-1 inline-flex h-9 items-center rounded-lg px-1 text-sm font-medium text-accent-text hover:underline"
+                  onClick={() => setShowAll(!showAll)}
+                >
+                  {showAll ? "Show fewer" : `Show all ${birthdays.length}`}
+                </button>
+              )}
+            </div>
+          </LayoutGroup>
         )}
 
         {list?.configured && (

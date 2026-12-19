@@ -122,10 +122,10 @@ function PaymentList({
     try {
       await api(path, { method: "POST" });
       // Wait for confirmation from the server before animating a removal.
-      // Only Count it is opted in; other dismissal actions remain unchanged.
       const next = {
         id: payment.id,
-        animate: showDate && path.endsWith("/count"),
+        animate:
+          showDate && (path.endsWith("/count") || path.endsWith("/skip")),
       };
       if (showDate) resolved.current.add(payment.id);
       setAction(next);

@@ -1,4 +1,4 @@
-import { AnimatePresence, m } from "motion/react";
+import { AnimatePresence, LayoutGroup, m } from "motion/react";
 import { AlertCircle, ListChecks, Plus, Repeat, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "../api";
@@ -6,7 +6,11 @@ import { Birthdays } from "../components/Birthdays";
 import { Pill } from "../components/category";
 import { useFeedback, useRemovable } from "../components/feedback";
 import { ICON } from "../components/icons";
-import { DUR, EASE_IN, SPRING, Tooltip } from "../components/motion";
+import {
+  DismissibleRow,
+  Tooltip,
+  useDismissMotion,
+} from "../components/motion";
 import {
   EmptyState,
   LoadError,
@@ -140,6 +144,7 @@ function TaskList({
   tasks: Task[];
   onChanged: () => void;
 }) {
+  const containerMotion = useDismissMotion(0);
   const today = todayIso();
   const rows = useRemovable<number>();
   const visible = tasks.filter((task) => !rows.isHidden(task.id));
@@ -150,113 +155,119 @@ function TaskList({
       .sort((a, b) => (a.dueDate ?? "").localeCompare(b.dueDate ?? "")),
   })).filter((group) => group.items.length > 0);
 
-  if (visible.length === 0) {
-    return (
-      <EmptyState icon={ListChecks} title="No tasks">
-        Add longer-term work above. A task due today also joins today's to-dos.
-      </EmptyState>
-    );
-  }
-
   return (
-    <div className="space-y-1 pb-2">
-      {groups.map((group) => (
-        <section key={group.name} aria-labelledby={`group-${group.name}`}>
-          <h3
-            id={`group-${group.name}`}
-            className={`flex items-center gap-1.5 px-4 pt-3 pb-1 text-xs font-semibold tracking-[0.06em] uppercase sm:px-5 ${group.name === "Overdue" ? "text-danger" : "text-muted"}`}
-          >
-            {group.name === "Overdue" && <AlertCircle {...ICON} size={13} />}
-            {group.name}
-            <span className="tnum font-medium text-faint">
-              {group.items.length}
-            </span>
-          </h3>
-          <ul>
-            <AnimatePresence initial={false}>
-              {group.items.map((task) => {
-                const ticked = rows.isTicked(task.id);
-                const late = group.name === "Overdue";
-                return (
-                  <m.li
-                    key={task.id}
-                    layout
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{
-                      opacity: 0,
-                      transition: { duration: DUR.fast, ease: EASE_IN },
-                    }}
-                    transition={SPRING.snap}
-                    className="group flex items-start gap-3 px-4 py-2 hover:bg-hover sm:px-5"
-                  >
-                    <span className="pt-1 pl-0.5">
-                      <Tick
-                        checked={ticked}
-                        disabled={ticked}
-                        label={`Mark done: ${task.description}`}
-                        onToggle={() =>
-                          rows.remove(
-                            task.id,
-                            "Task done",
-                            () =>
-                              api(`tasks/${task.id}/done`, { method: "POST" }),
-                            { holdMs: 280, onDone: onChanged },
-                          )
-                        }
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1 py-1.5">
-                      <p
-                        className={`text-sm font-medium transition-colors duration-[var(--dur-base)] ${ticked ? "text-faint line-through" : "text-ink"}`}
+    <LayoutGroup>
+      <div className="space-y-1 overflow-x-clip pb-2">
+        <AnimatePresence initial={false}>
+          {groups.map((group) => (
+            <m.section
+              {...containerMotion}
+              key={group.name}
+              aria-labelledby={`group-${group.name}`}
+            >
+              <h3
+                id={`group-${group.name}`}
+                className={`flex items-center gap-1.5 px-4 pt-3 pb-1 text-xs font-semibold tracking-[0.06em] uppercase sm:px-5 ${group.name === "Overdue" ? "text-danger" : "text-muted"}`}
+              >
+                {group.name === "Overdue" && (
+                  <AlertCircle {...ICON} size={13} />
+                )}
+                {group.name}
+                <span className="tnum font-medium text-faint">
+                  {group.items.length}
+                </span>
+              </h3>
+              <ul>
+                <AnimatePresence initial={false} propagate>
+                  {group.items.map((task) => {
+                    const ticked = rows.isTicked(task.id);
+                    const late = group.name === "Overdue";
+                    return (
+                      <DismissibleRow
+                        key={task.id}
+                        className="group flex items-start gap-3 px-4 py-2 hover:bg-hover sm:px-5"
                       >
-                        {task.description}
-                      </p>
-                      {(task.module || task.dueDate) && (
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px]">
-                          {task.module && (
-                            <Pill category="class">{task.module}</Pill>
+                        <span className="pt-1 pl-0.5">
+                          <Tick
+                            checked={ticked}
+                            disabled={ticked}
+                            label={`Mark done: ${task.description}`}
+                            onToggle={() =>
+                              rows.remove(
+                                task.id,
+                                "Task done",
+                                () =>
+                                  api(`tasks/${task.id}/done`, {
+                                    method: "POST",
+                                  }),
+                                { holdMs: 280, onDone: onChanged },
+                              )
+                            }
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1 py-1.5">
+                          <p
+                            className={`text-sm font-medium transition-colors duration-[var(--dur-base)] ${ticked ? "text-faint line-through" : "text-ink"}`}
+                          >
+                            {task.description}
+                          </p>
+                          {(task.module || task.dueDate) && (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px]">
+                              {task.module && (
+                                <Pill category="class">{task.module}</Pill>
+                              )}
+                              {task.dueDate &&
+                                (late ? (
+                                  <Badge tone="danger" icon={AlertCircle}>
+                                    {dueText(task.dueDate, today)}
+                                  </Badge>
+                                ) : (
+                                  <span className="tnum text-muted">
+                                    {dueText(task.dueDate, today)}
+                                  </span>
+                                ))}
+                            </div>
                           )}
-                          {task.dueDate &&
-                            (late ? (
-                              <Badge tone="danger" icon={AlertCircle}>
-                                {dueText(task.dueDate, today)}
-                              </Badge>
-                            ) : (
-                              <span className="tnum text-muted">
-                                {dueText(task.dueDate, today)}
-                              </span>
-                            ))}
                         </div>
-                      )}
-                    </div>
-                    <span className="pt-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
-                      <Tooltip label="Delete">
-                        <IconButton
-                          label={`Delete: ${task.description}`}
-                          disabled={ticked}
-                          onClick={() =>
-                            rows.remove(
-                              task.id,
-                              "Task deleted",
-                              () =>
-                                api(`tasks/${task.id}`, { method: "DELETE" }),
-                              { onDone: onChanged },
-                            )
-                          }
-                        >
-                          <Trash2 {...ICON} />
-                        </IconButton>
-                      </Tooltip>
-                    </span>
-                  </m.li>
-                );
-              })}
-            </AnimatePresence>
-          </ul>
-        </section>
-      ))}
-    </div>
+                        <span className="pt-1 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+                          <Tooltip label="Delete">
+                            <IconButton
+                              label={`Delete: ${task.description}`}
+                              disabled={ticked}
+                              onClick={() =>
+                                rows.remove(
+                                  task.id,
+                                  "Task deleted",
+                                  () =>
+                                    api(`tasks/${task.id}`, {
+                                      method: "DELETE",
+                                    }),
+                                  { onDone: onChanged },
+                                )
+                              }
+                            >
+                              <Trash2 {...ICON} />
+                            </IconButton>
+                          </Tooltip>
+                        </span>
+                      </DismissibleRow>
+                    );
+                  })}
+                </AnimatePresence>
+              </ul>
+            </m.section>
+          ))}
+        </AnimatePresence>
+        {visible.length === 0 && (
+          <m.div {...containerMotion}>
+            <EmptyState icon={ListChecks} title="No tasks">
+              Add longer-term work above. A task due today also joins today's
+              to-dos.
+            </EmptyState>
+          </m.div>
+        )}
+      </div>
+    </LayoutGroup>
   );
 }
 
@@ -313,45 +324,37 @@ function RepeatingList({
       title="Repeating"
       description="Each joins your to-do list at 8am on its days."
     >
-      {visible.length > 0 && (
-        <ul className="border-t border-line">
-          <AnimatePresence initial={false}>
-            {visible.map((item) => (
-              <m.li
-                key={item.id}
-                layout
-                exit={{
-                  opacity: 0,
-                  transition: { duration: DUR.fast, ease: EASE_IN },
-                }}
-                transition={SPRING.snap}
-                className="group flex items-center gap-3 border-b border-line px-4 py-2 sm:px-5"
-              >
-                <Repeat {...ICON} className="shrink-0 text-cat-task" />
-                <div className="min-w-0 flex-1 py-1">
-                  <p className="text-sm font-medium">{item.description}</p>
-                  <p className="text-[13px] text-muted">{item.when}</p>
-                </div>
-                <Tooltip label="Stop repeating">
-                  <IconButton
-                    label={`Stop repeating: ${item.description}`}
-                    onClick={() =>
-                      rows.remove(
-                        item.id,
-                        "Stopped repeating",
-                        () => api(`repeating/${item.id}`, { method: "DELETE" }),
-                        { onDone: onChanged },
-                      )
-                    }
-                  >
-                    <Trash2 {...ICON} />
-                  </IconButton>
-                </Tooltip>
-              </m.li>
-            ))}
-          </AnimatePresence>
-        </ul>
-      )}
+      <ul className="overflow-x-clip border-t border-line">
+        <AnimatePresence initial={false}>
+          {visible.map((item) => (
+            <DismissibleRow
+              key={item.id}
+              className="group flex items-center gap-3 border-b border-line px-4 py-2 sm:px-5"
+            >
+              <Repeat {...ICON} className="shrink-0 text-cat-task" />
+              <div className="min-w-0 flex-1 py-1">
+                <p className="text-sm font-medium">{item.description}</p>
+                <p className="text-[13px] text-muted">{item.when}</p>
+              </div>
+              <Tooltip label="Stop repeating">
+                <IconButton
+                  label={`Stop repeating: ${item.description}`}
+                  onClick={() =>
+                    rows.remove(
+                      item.id,
+                      "Stopped repeating",
+                      () => api(`repeating/${item.id}`, { method: "DELETE" }),
+                      { onDone: onChanged },
+                    )
+                  }
+                >
+                  <Trash2 {...ICON} />
+                </IconButton>
+              </Tooltip>
+            </DismissibleRow>
+          ))}
+        </AnimatePresence>
+      </ul>
       <form className="space-y-2 px-4 py-4 sm:px-5" onSubmit={add}>
         <Input
           value={description}
