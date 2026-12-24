@@ -5,6 +5,11 @@ import {
   canvasSettingsLock,
   isCanvasCredentialSetting,
 } from "./canvas-lock.js";
+import {
+  aiSettingsLock,
+  assertAiWriteAllowed,
+  isAiCredentialSetting,
+} from "./ai-lock.js";
 
 export interface StoredValue {
   value: string;
@@ -65,6 +70,10 @@ export const settingsStore: SettingsStore = {
   async setValue(key, value) {
     await db.transaction(async (tx) => {
       if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      if (isAiCredentialSetting(key)) {
+        await aiSettingsLock(tx);
+        await assertAiWriteAllowed(tx);
+      }
       await tx
         .insert(botSettings)
         .values({ key, value })
@@ -78,6 +87,10 @@ export const settingsStore: SettingsStore = {
   async clearValue(key) {
     await db.transaction(async (tx) => {
       if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      if (isAiCredentialSetting(key)) {
+        await aiSettingsLock(tx);
+        await assertAiWriteAllowed(tx);
+      }
       await tx.delete(botSettings).where(eq(botSettings.key, key));
     });
   },
@@ -85,6 +98,10 @@ export const settingsStore: SettingsStore = {
   async setSecret(key, ciphertext, lastFour) {
     await db.transaction(async (tx) => {
       if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      if (isAiCredentialSetting(key)) {
+        await aiSettingsLock(tx);
+        await assertAiWriteAllowed(tx);
+      }
       await tx
         .insert(botSecrets)
         .values({ key, ciphertext, lastFour })
@@ -98,6 +115,10 @@ export const settingsStore: SettingsStore = {
   async clearSecret(key) {
     await db.transaction(async (tx) => {
       if (isCanvasCredentialSetting(key)) await canvasSettingsLock(tx);
+      if (isAiCredentialSetting(key)) {
+        await aiSettingsLock(tx);
+        await assertAiWriteAllowed(tx);
+      }
       await tx.delete(botSecrets).where(eq(botSecrets.key, key));
     });
   },

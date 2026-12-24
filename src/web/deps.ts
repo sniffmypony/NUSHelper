@@ -37,6 +37,7 @@ import {
 import { webhookSecretFor } from "../webhook-secret.js";
 import { canvasRenewal } from "../canvas/renewal-runtime.js";
 import { calendarApprovals } from "../calendar/approval-runtime.js";
+import { soclaasReplacement, validateManualAiKey } from "../soclaas/runtime.js";
 
 let botUsername: Promise<string> | undefined;
 
@@ -61,6 +62,8 @@ function aiClient(): OpenAI {
 }
 
 export const webDependencies: WebDependencies = {
+  soclaas: soclaasReplacement,
+  validateAiKey: validateManualAiKey,
   googleApprovals: calendarApprovals,
   canvasRenewal,
   botToken: telegramBotToken,

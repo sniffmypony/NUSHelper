@@ -30,6 +30,7 @@ import {
   type WebRequest,
 } from "../src/web/router.js";
 import type { EffortSetting } from "../src/assistant/effort.js";
+import type { ReplacementService } from "../src/soclaas/replacement.js";
 
 const TOKEN = "123456:test-bot-token";
 const OWNER = "424242";
@@ -164,6 +165,129 @@ function setup(now = NOW) {
     );
   return { store, deps, cookieFor, call };
 }
+
+describe("SoCLaaS replacement website boundary", () => {
+  function replacement() {
+    return {
+      status: vi.fn(async () => ({
+        configured: true,
+        pairingEnabled: false,
+        phase: "idle",
+        message: "Ready",
+        active: {},
+        canRollback: false,
+      })),
+      start: vi.fn(async () => {}),
+      check: vi.fn(async () => {}),
+      activate: vi.fn(async () => {}),
+      rollback: vi.fn(async () => {}),
+      cleanup: vi.fn(async () => {}),
+      resolve: vi.fn(async () => {}),
+      confirmExpiry: vi.fn(async () => {}),
+      monitor: vi.fn(async () => {}),
+    };
+  }
+
+  it("requires the owner, fresh sign-in and CSRF for every mutation", async () => {
+    const { deps, call, cookieFor } = setup();
+    const service = replacement();
+    deps.soclaas = service as ReplacementService;
+    for (const action of [
+      "start",
+      "check",
+      "activate",
+      "rollback",
+      "cleanup",
+      "resolve",
+      "expiry",
+    ]) {
+      const request = {
+        method: "POST",
+        route: "ai/key-replacement",
+        body: {
+          action,
+          operationId: "fixture-id",
+          target: "active",
+          expiresAt: "2027-01-02T00:00Z",
+        },
+      };
+      expect((await call(request)).status).toBe(401);
+      expect(
+        (await call({ ...request, cookie: cookieFor(NOW - 601) })).status,
+      ).toBe(401);
+      expect(
+        (await call({ ...request, cookie: cookieFor(), csrfHeader: undefined }))
+          .status,
+      ).toBe(403);
+    }
+    for (const fn of Object.values(service)) expect(fn).not.toHaveBeenCalled();
+    expect(
+      (
+        await call({
+          method: "POST",
+          route: "ai/key-replacement",
+          cookie: cookieFor(),
+          body: { action: "activate", operationId: "fixture-id" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(service.activate).toHaveBeenCalledExactlyOnceWith("fixture-id");
+    expect(service.start).not.toHaveBeenCalled();
+  });
+
+  it("passes freshness to status and suppresses unexpected errors without leaking tokens", async () => {
+    const { deps, call, cookieFor } = setup();
+    const service = replacement();
+    deps.soclaas = service as ReplacementService;
+    await call({ route: "ai/key-replacement", cookie: cookieFor(NOW - 601) });
+    expect(service.status).toHaveBeenLastCalledWith(false);
+    await call({ route: "ai/key-replacement", cookie: cookieFor() });
+    expect(service.status).toHaveBeenLastCalledWith(true);
+    service.start.mockRejectedValueOnce(
+      new Error("fixture-private-claim-token"),
+    );
+    const response = await call({
+      method: "POST",
+      route: "ai/key-replacement",
+      cookie: cookieFor(),
+      body: { action: "start" },
+    });
+    expect(response.status).toBe(503);
+    expect(JSON.stringify(response.body)).not.toContain("fixture-private");
+  });
+
+  it("validates a manual AI key before touching encrypted storage", async () => {
+    const { deps, call, cookieFor, store } = setup();
+    await store.setSecret(
+      "LLM_API_KEY",
+      encryptSecret("fixture-original", TOKEN),
+      "inal",
+    );
+    deps.validateAiKey = vi.fn(async () => {
+      throw new Error("fixture-sensitive-provider-error");
+    });
+    const request = {
+      method: "PUT",
+      route: "secrets/LLM_API_KEY",
+      cookie: cookieFor(),
+      body: { value: "fixture-new-candidate-key" },
+    };
+    const rejected = await call(request);
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("fixture-sensitive");
+    expect(
+      decryptSecret(store.secretRows.get("LLM_API_KEY")!.ciphertext, TOKEN),
+    ).toBe("fixture-original");
+    expect(store.log).toHaveLength(0);
+    deps.validateAiKey = vi.fn(async () => {});
+    expect((await call(request)).status).toBe(200);
+    const saved = store.secretRows.get("LLM_API_KEY")!;
+    expect(saved.ciphertext).not.toContain("fixture-new-candidate-key");
+    expect(decryptSecret(saved.ciphertext, TOKEN)).toBe(
+      "fixture-new-candidate-key",
+    );
+  });
+});
 
 describe("Telegram sign-in check", () => {
   const fields = { id: Number(OWNER), first_name: "HR", auth_date: NOW - 30 };

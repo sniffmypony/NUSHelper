@@ -40,6 +40,8 @@ import type {
   ApprovalSelections,
 } from "../calendar/approvals.js";
 import { isEffortSetting, type EffortSetting } from "../assistant/effort.js";
+import { SoclaasError } from "../soclaas/model.js";
+import type { ReplacementService } from "../soclaas/replacement.js";
 
 // The website's API (/api/web/...). Everything except the sign-in needs the
 // owner's session cookie; changes also need the X-NUSHelper header, which a
@@ -70,6 +72,8 @@ export interface WebResponse {
 }
 
 export interface WebDependencies {
+  soclaas?: ReplacementService;
+  validateAiKey?(value: string): Promise<void>;
   googleApprovals?: GoogleApprovals;
   botToken(): string;
   ownerId(): string;
@@ -266,6 +270,45 @@ export async function handleWebRequest(
       : fail(401, "Sign in again to change keys (for your safety).");
 
   try {
+    if (route === "ai/key-replacement") {
+      if (!deps.soclaas)
+        return fail(404, "SoCLaaS replacement is unavailable.");
+      if (method === "GET")
+        return json(200, await deps.soclaas.status(isFresh(session, now)));
+      if (method === "POST") {
+        const stale = needFresh();
+        if (stale) return stale;
+        const action = text(request.body, "action");
+        const operation = text(request.body, "operationId") ?? "";
+        try {
+          if (action === "start") await deps.soclaas.start();
+          else if (action === "check") await deps.soclaas.check();
+          else if (action === "activate")
+            await deps.soclaas.activate(operation);
+          else if (action === "rollback") await deps.soclaas.rollback();
+          else if (action === "cleanup") await deps.soclaas.cleanup(operation);
+          else if (action === "resolve") await deps.soclaas.resolve(operation);
+          else if (action === "expiry") {
+            const target = text(request.body, "target");
+            if (target !== "active" && target !== "candidate")
+              return fail(400, "Choose the active key or candidate.");
+            await deps.soclaas.confirmExpiry(
+              target,
+              text(request.body, "expiresAt") ?? "",
+              text(request.body, "keyId"),
+            );
+          } else return fail(400, "Choose a replacement action.");
+          return json(200, await deps.soclaas.status(true));
+        } catch (error) {
+          if (error instanceof SoclaasError) return fail(400, error.message);
+          return fail(
+            503,
+            "The replacement record could not be confirmed. Reload its status before retrying.",
+          );
+        }
+      }
+      return fail(405, "Method not allowed.");
+    }
     if (route === "canvas/renewal") {
       if (!deps.canvasRenewal)
         return fail(404, "Canvas renewal is unavailable.");
@@ -365,6 +408,16 @@ export async function handleWebRequest(
         if (!value) return fail(400, "Enter a value.");
         const problem = definition.validate(value);
         if (problem) return fail(400, problem);
+        if (key === "LLM_API_KEY" && deps.validateAiKey) {
+          try {
+            await deps.validateAiKey(value);
+          } catch {
+            return fail(
+              400,
+              "The AI key could not be validated for the current provider and models. The saved key was not changed.",
+            );
+          }
+        }
         if (key === "GOOGLE_CALENDAR_ID") {
           // Switch only to a calendar the bot can actually use.
           try {

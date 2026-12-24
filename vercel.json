@@ -3,6 +3,9 @@
   "buildCommand": "pnpm --filter nushelper-web build",
   "outputDirectory": "web/dist",
   "functions": {
+    "api/soclaas-connectivity.ts": {
+      "maxDuration": 60
+    },
     "api/cron/canvas-deadlines.ts": {
       "maxDuration": 300
     },

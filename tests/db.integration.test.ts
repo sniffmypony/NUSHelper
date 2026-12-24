@@ -13,6 +13,191 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     return { db, sql };
   }
 
+  it("guards encrypted SoCLaaS staging, concurrent promotion, rollback and cleanup across instances", async () => {
+    const { db, sql } = await connect();
+    const { replacementStore } = await import("../src/soclaas/store.js");
+    const { settingsStore: settings } =
+      await import("../src/settings/store.js");
+    const { encryptSecret, decryptSecret } =
+      await import("../src/settings/crypto.js");
+    const { API, OPERATION_KEY, METADATA_KEY, fingerprint } =
+      await import("../src/soclaas/model.js");
+    const token = "soclaas-fixture-encryption";
+    const store = replacementStore(() => token);
+    const other = replacementStore(() => token);
+    const clean = async () => {
+      await db.execute(
+        sql`delete from bot_settings where key in (${OPERATION_KEY},${METADATA_KEY},'LLM_BASE_URL','SOCLAAS_BASE_URL','LLM_MODEL','SOCLAAS_MODEL','LLM_FALLBACK_MODEL','SOCLAAS_FALLBACK_MODEL')`,
+      );
+      await db.execute(
+        sql`delete from bot_secrets where key in ('LLM_API_KEY','SOCLAAS_API_KEY')`,
+      );
+      await db.execute(
+        sql`delete from settings_audit where key = 'LLM_API_KEY' and action like 'owner %SoCLaaS%'`,
+      );
+    };
+    await clean();
+    try {
+      // Aliased website credentials take precedence over Vercel variables.
+      await settings.setValue("LLM_BASE_URL", API);
+      await settings.setValue("LLM_MODEL", "fixture-model");
+      await settings.setSecret(
+        "SOCLAAS_API_KEY",
+        encryptSecret("fixture-original", token),
+        "inal",
+      );
+      const initial = await store.read();
+      expect(initial.active.key).toBe("fixture-original");
+      const baseline = fingerprint(initial.active);
+      const operation = {
+        version: 1 as const,
+        id: "fixture-soclaas-operation",
+        phase: "starting" as const,
+        baseline,
+        name: "Fixture only",
+        startedAt: Date.now(),
+      };
+      // Independent requests race; queries within each transaction are sequential.
+      const starts = await Promise.all([
+        store.casOperation(null, operation),
+        other.casOperation(null, operation),
+      ]);
+      expect(starts.filter(Boolean)).toHaveLength(1);
+      const candidate = "fixture-candidate";
+      const ready = {
+        ...operation,
+        phase: "ready" as const,
+        candidate: encryptSecret(candidate, token),
+        candidateFingerprint: fingerprint({ key: candidate, baseURL: API }),
+        lastFour: "date",
+        candidateExpiry: "2099-01-01T00:00:00.000Z",
+        validatedModels: ["fixture-model"],
+      };
+      expect(await store.casOperation(JSON.stringify(operation), ready)).toBe(
+        true,
+      );
+      expect((await settings.values()).has(OPERATION_KEY)).toBe(false);
+      expect((await settings.secrets()).has("LLM_API_KEY")).toBe(false);
+      expect((await store.read()).rawOperation).not.toContain(candidate);
+      const activeMetadata = {
+        version: 1 as const,
+        fingerprint: baseline,
+        notices: [],
+      };
+      const metadata = {
+        version: 1 as const,
+        fingerprint: ready.candidateFingerprint,
+        expiresAt: ready.candidateExpiry,
+        previous: encryptSecret(
+          JSON.stringify({ key: initial.active.key, metadata: activeMetadata }),
+          token,
+        ),
+        notices: [],
+      };
+      const promoted = {
+        ...ready,
+        phase: "activated" as const,
+        candidate: undefined,
+      };
+      const promotions = await Promise.all([
+        store.promote(
+          JSON.stringify(ready),
+          promoted,
+          baseline,
+          candidate,
+          metadata,
+        ),
+        other.promote(
+          JSON.stringify(ready),
+          promoted,
+          baseline,
+          candidate,
+          metadata,
+        ),
+      ]);
+      expect(promotions.filter(Boolean)).toHaveLength(1);
+      expect(
+        decryptSecret(
+          (await settings.secrets()).get("LLM_API_KEY")!.ciphertext,
+          token,
+        ),
+      ).toBe(candidate);
+      expect((await store.read()).rawMetadata).not.toContain(
+        "fixture-original",
+      );
+      expect((await settings.audit(1))[0].action).toBe(
+        "owner activated validated SoCLaaS candidate",
+      );
+      expect(
+        await store.casOperation(JSON.stringify(promoted), {
+          ...ready,
+          phase: "cleaning" as const,
+          cleanupAttempted: true,
+        }),
+      ).toBe(false);
+      // Restoration compares both the active key and the metadata revision.
+      expect(
+        await store.restore(
+          JSON.stringify(metadata),
+          metadata.fingerprint,
+          "fixture-original",
+          activeMetadata,
+          ["fixture-model"],
+        ),
+      ).toBe(true);
+      expect((await store.read()).active.key).toBe("fixture-original");
+      const restored = await store.read();
+      expect(await store.casOperation(restored.rawOperation, ready)).toBe(true);
+      await settings.setSecret(
+        "LLM_API_KEY",
+        encryptSecret("fixture-manual", token),
+        "nual",
+      );
+      expect(
+        await store.promote(
+          JSON.stringify(ready),
+          promoted,
+          baseline,
+          candidate,
+          metadata,
+        ),
+      ).toBe(false);
+      expect((await store.read()).active.key).toBe("fixture-manual");
+      // Lock manual writes while a revocation may still be in flight.
+      const cleaning = {
+        ...ready,
+        phase: "cleaning" as const,
+        cleanupAttempted: true,
+      };
+      expect(await store.casOperation(JSON.stringify(ready), cleaning)).toBe(
+        true,
+      );
+      await expect(
+        settings.setSecret(
+          "LLM_API_KEY",
+          encryptSecret(candidate, token),
+          "date",
+        ),
+      ).rejects.toThrow("cleanup");
+      await expect(settings.clearValue("LLM_BASE_URL")).rejects.toThrow(
+        "cleanup",
+      );
+      await expect(settings.clearSecret("SOCLAAS_API_KEY")).rejects.toThrow(
+        "cleanup",
+      );
+      const uncertain = { ...cleaning, phase: "uncertain" as const };
+      expect(
+        await store.casOperation(JSON.stringify(cleaning), uncertain),
+      ).toBe(true);
+      await expect(
+        settings.setValue("LLM_MODEL", "other-model"),
+      ).rejects.toThrow("cleanup");
+      expect((await store.read()).active.key).toBe("fixture-manual");
+    } finally {
+      await clean();
+    }
+  });
+
   it("encrypts website Google approvals, excludes them from settings, and claims them once", async () => {
     const { db, sql } = await connect();
     const { randomUUID } = await import("node:crypto");

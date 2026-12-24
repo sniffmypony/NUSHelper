@@ -1,0 +1,2 @@
+# Match Prettier on Windows and Unix without checkout-wide formatting diffs.
+* text=auto eol=lf
