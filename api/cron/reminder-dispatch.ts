@@ -18,6 +18,7 @@ import { getCalendarGateway } from "../../src/calendar/google.js";
 import { withVercelOidcToken } from "../../src/calendar/request-context.js";
 import { linkedReminderStore } from "../../src/linked-reminder-store.js";
 import { syncLinkedReminders } from "../../src/linked-reminders.js";
+import { scheduledSoclaasCheck } from "../../src/soclaas/runtime.js";
 import {
   scheduleBirthdayReminders,
   timeToLookForBirthdays,
@@ -148,6 +149,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       console.error("Deadline checks failed:", error);
     }
   }
+
+  // Run after the existing dispatchers so portal latency cannot hold up
+  // due reminders. Its independent boundary preserves their outcome.
+  // Only owner-started pairing is advanced; no issuance, switch or cleanup.
+  await scheduledSoclaasCheck();
 
   return res
     .status(reminderError || expenditureError || deadlineError ? 500 : 200)

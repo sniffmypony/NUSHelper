@@ -11,6 +11,7 @@ import {
 import { ApplePayCard } from "../components/ApplePayCard";
 import { BankEmailCard } from "../components/BankEmailCard";
 import { CanvasRenewalCard } from "../components/CanvasRenewalCard";
+import { SoclaasReplacementCard } from "../components/SoclaasReplacementCard";
 import { GoogleApprovals } from "../components/GoogleApprovals";
 import { TelegramCard } from "../components/TelegramCard";
 import { ICON } from "../components/icons";
@@ -1053,6 +1054,7 @@ export function SettingsPage({
                   />
                 ))}
             </Card>
+            <SoclaasReplacementCard fresh={me.fresh} onSaved={load} />
           </Group>
 
           <Group id="calendar" label="Calendar">
