@@ -374,6 +374,11 @@ describe("browser-approved SoCLaaS replacement (fixtures only)", () => {
   it("cleans up only a distinguishable staged candidate and refuses an active or original credential", async () => {
     const f = fixture();
     await f.ready();
+    expect((await f.service.status()).candidate).toMatchObject({
+      keyId: "1592",
+      expiresAt: "2027-01-02T00:00:00.000Z",
+      expirySource: "owner-confirmed",
+    });
     f.store.active.key = CANDIDATE;
     await expect(f.service.cleanup("fixture-id")).rejects.toThrow(
       "Cleanup refused",
@@ -384,6 +389,13 @@ describe("browser-approved SoCLaaS replacement (fixtures only)", () => {
     expect(f.client.revoked).toHaveBeenCalledExactlyOnceWith(CANDIDATE);
     expect((await f.service.status()).phase).toBe("discarded");
     expect((await f.store.read()).operation?.candidate).toBeUndefined();
+    expect((await f.store.read()).operation).toMatchObject({
+      keyId: "1592",
+      candidateExpiry: "2027-01-02T00:00:00.000Z",
+      expirySource: "owner-confirmed",
+    });
+    expect((await f.store.read()).operation?.grant).toBeUndefined();
+    expect(f.changed).not.toHaveBeenCalled();
     expect(f.store.active.key).toBe(ORIGINAL);
     await expect(f.service.cleanup("fixture-id")).rejects.toThrow(
       "Only a staged",

@@ -59,7 +59,7 @@ function ExpiryForm({
           onChange={(event) => setKeyId(event.target.value)}
         />
       </label>
-      <Button variant="secondary" disabled={disabled || !date}>
+      <Button type="submit" variant="secondary" disabled={disabled || !date}>
         Confirm actual expiry
       </Button>
     </form>
