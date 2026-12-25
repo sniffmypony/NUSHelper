@@ -603,6 +603,46 @@ describe.skipIf(!url)("the database client against Postgres", () => {
     expect(Date.now() - started).toBeLessThan(1500);
   });
 
+  it("settles queries and transactions when concurrency exceeds the pool size", async () => {
+    const { db, sql } = await connect();
+    const work = Array.from({ length: 24 }, (_, i) =>
+      i % 3 === 0
+        ? db.transaction(async (tx) => {
+            const rows = Array.from(
+              await tx.execute(sql`select ${i}::int as n, pg_sleep(0.03)`),
+            ) as Array<{ n: number }>;
+            return rows[0].n;
+          })
+        : db.execute(sql`select ${i}::int as n, pg_sleep(0.03)`).then(
+            (rows) => (Array.from(rows) as Array<{ n: number }>)[0].n,
+          ),
+    );
+    const results = await Promise.all(work);
+    expect(results).toEqual(Array.from({ length: 24 }, (_, i) => i));
+  }, 15000);
+
+  it("serializes concurrent transactional updates without losing writes", async () => {
+    const { db, sql } = await connect();
+    await db.execute(sql`create table if not exists client_upgrade_counter (id int primary key, n int not null)`);
+    try {
+      await db.execute(sql`insert into client_upgrade_counter (id, n) values (1, 0)
+        on conflict (id) do update set n = 0`);
+      await Promise.all(
+        Array.from({ length: 16 }, () =>
+          db.transaction(async (tx) => {
+            await tx.execute(sql`update client_upgrade_counter set n = n + 1 where id = 1`);
+          }),
+        ),
+      );
+      const rows = Array.from(
+        await db.execute(sql`select n from client_upgrade_counter where id = 1`),
+      ) as Array<{ n: number }>;
+      expect(rows[0].n).toBe(16);
+    } finally {
+      await db.execute(sql`drop table if exists client_upgrade_counter`);
+    }
+  }, 15000);
+
   // "That's all" on the 11:30pm expenditure message (#43 sent a raw Date in
   // sql``, which Postgres refused, so the button always failed).
   it("finishes a day with That's all", async () => {
