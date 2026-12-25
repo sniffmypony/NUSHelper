@@ -223,6 +223,42 @@ export function SoclaasReplacementCard({
             Prepare replacement
           </Button>
         )}
+        {status && (
+          <div className="space-y-2 text-sm text-muted">
+            <p className="font-medium text-ink">How to replace your key</p>
+            <ol className="list-decimal space-y-2 pl-5">
+              <li>
+                Choose <strong>Prepare replacement</strong>, then confirm{" "}
+                <strong>Start browser approval</strong>. Sign in again first if
+                prompted.
+              </li>
+              <li>
+                Keep this Settings page open. Choose{" "}
+                <strong>Open SoCLaaS approval</strong> and enter the pairing
+                code shown here.
+              </li>
+              <li>
+                In SoCLaaS, choose your project, use the suggested key name and
+                select an expiry for the additional key. Keep your existing key
+                valid.
+              </li>
+              <li>
+                Request the email verification code, enter it in SoCLaaS and
+                complete approval before the deadline shown here.
+              </li>
+              <li>
+                Return here. NUSHelper receives, encrypts and checks the new key
+                automatically. In the candidate section, confirm its actual
+                expiry in UTC and its portal key ID if known.
+              </li>
+              <li>
+                Once the checks pass, choose <strong>Activate candidate</strong>{" "}
+                and confirm the switch. Your previous key stays valid unless you
+                revoke it in SoCLaaS.
+              </li>
+            </ol>
+          </div>
+        )}
         {status && !status.pairingEnabled && (
           <p className="text-sm text-muted">
             Browser pairing is unavailable on this deployment. The portal can
